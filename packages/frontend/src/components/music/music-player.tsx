@@ -9,6 +9,39 @@ interface MusicPlayerProps {
   title: string;
 }
 
+const INSTRUMENTS: { program: number; name: string }[] = [
+  { program: 0, name: "Grand piano" },
+  { program: 5, name: "Electric piano" },
+  { program: 52, name: "Choir (aah)" },
+  { program: 53, name: "Voice (ooh)" },
+  { program: 19, name: "Church organ" },
+  { program: 20, name: "Reed organ" },
+  { program: 48, name: "Strings" },
+  { program: 73, name: "Flute" },
+  { program: 71, name: "Clarinet" },
+  { program: 89, name: "Warm pad" },
+];
+const INSTRUMENT_STORAGE_KEY = "music-player-instrument";
+
+function loadInstrument(): number | null {
+  try {
+    const stored = localStorage.getItem(INSTRUMENT_STORAGE_KEY);
+    const value = Number(stored);
+    return stored !== null && INSTRUMENTS.some((i) => i.program === value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveInstrument(program: number | null) {
+  try {
+    if (program === null) localStorage.removeItem(INSTRUMENT_STORAGE_KEY);
+    else localStorage.setItem(INSTRUMENT_STORAGE_KEY, String(program));
+  } catch {
+    // Storage unavailable (private mode etc.): the choice just isn't remembered
+  }
+}
+
 interface Voice {
   lineIndex: number;
   midiLineIndex: number;
@@ -176,6 +209,8 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
   const cursorControlRef = useRef<CursorController | null>(null);
   const [voices, setVoices] = useState<Voice[]>([]);
   const [currentAbcString, setCurrentAbcString] = useState("");
+  // null = use the instruments written in the score
+  const [instrument, setInstrument] = useState<number | null>(null);
 
   // Parse voice definitions from ABC string
   const parseVoiceDefinitions = (abcString: string): Voice[] => {
@@ -210,14 +245,14 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
     return voiceList;
   };
 
-  // Update ABC string with new MIDI program values based on voice toggle states
-  const updateVoiceMidiPrograms = (abcString: string, voiceList: Voice[]): string => {
+  // Update ABC string with new MIDI program values based on voice toggle states and the chosen instrument
+  const updateVoiceMidiPrograms = (abcString: string, voiceList: Voice[], instrumentProgram: number | null): string => {
     const lines = abcString.split('\n');
 
     voiceList.forEach(voice => {
       if (voice.midiLineIndex < lines.length) {
-        // Set program to 200 (mute) if disabled, or original value if enabled
-        const programValue = voice.enabled ? voice.originalProgram : 200;
+        // Set program to 200 (mute) if disabled, otherwise the chosen instrument or the original value
+        const programValue = !voice.enabled ? 200 : instrumentProgram ?? voice.originalProgram;
         lines[voice.midiLineIndex] = `%%MIDI program ${programValue}`;
       }
     });
@@ -228,9 +263,11 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
   // Parse voices when contents change
   useEffect(() => {
     const abcString = contents.allVoices || "";
-    setCurrentAbcString(abcString);
     const parsedVoices = parseVoiceDefinitions(abcString);
+    const savedInstrument = loadInstrument();
+    setInstrument(savedInstrument);
     setVoices(parsedVoices);
+    setCurrentAbcString(updateVoiceMidiPrograms(abcString, parsedVoices, savedInstrument));
   }, [contents]);
 
   // Render ABC notation and setup audio
@@ -342,8 +379,15 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
     setVoices(updatedVoices);
 
     // Update ABC string with new MIDI programs
-    const updatedAbcString = updateVoiceMidiPrograms(contents.allVoices || "", updatedVoices);
+    const updatedAbcString = updateVoiceMidiPrograms(contents.allVoices || "", updatedVoices, instrument);
     setCurrentAbcString(updatedAbcString);
+  };
+
+  const handleInstrumentChange = (value: string) => {
+    const program = value === "" ? null : Number(value);
+    setInstrument(program);
+    saveInstrument(program);
+    setCurrentAbcString(updateVoiceMidiPrograms(contents.allVoices || "", voices, program));
   };
 
   if (!isLoaded) {
@@ -360,7 +404,22 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
         <div id="audio-controls" ref={audioRef} />
 
         {voices.length > 0 && (
-          <div className="flex flex-wrap gap-3 pt-2 border-t">
+          <div className="flex flex-wrap items-center gap-3 pt-2 border-t">
+            <label className="flex items-center gap-2 text-sm">
+              <span>Instrument</span>
+              <select
+                value={instrument ?? ""}
+                onChange={(e) => handleInstrumentChange(e.target.value)}
+                className="h-8 rounded-md border border-input bg-background px-2 text-sm cursor-pointer"
+              >
+                <option value="">As in score</option>
+                {INSTRUMENTS.map((i) => (
+                  <option key={i.program} value={i.program}>
+                    {i.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             {voices.map((voice, idx) => (
               <label key={idx} className="flex items-center gap-2 text-sm cursor-pointer">
                 <input
