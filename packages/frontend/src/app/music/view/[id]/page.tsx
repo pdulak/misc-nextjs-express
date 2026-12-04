@@ -34,13 +34,15 @@ export default function ViewMusicPage() {
   return (
     <div className="p-8 space-y-6">
       <div className="flex justify-between items-center">
-        <Button variant="outline" onClick={() => router.push("/")}>
-          Back to List
-        </Button>
         {user && (
-          <Link href={`/music/edit/${sheet.id}`}>
-            <Button>Edit</Button>
-          </Link>
+          <>
+            <Button variant="outline" onClick={() => router.push("/")}>
+              Back to List
+            </Button>
+            <Link href={`/music/edit/${sheet.id}`}>
+              <Button>Edit</Button>
+            </Link>
+          </>
         )}
       </div>
 

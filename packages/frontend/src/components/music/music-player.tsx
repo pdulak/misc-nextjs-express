@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useABCJS } from "@/hooks/use-abcjs";
 import type { MusicContents } from "@/lib/types";
+import { Button } from "@/components/ui/button";
 
 interface MusicPlayerProps {
   contents: MusicContents;
@@ -42,8 +43,14 @@ function saveInstrument(program: number | null) {
   }
 }
 
+// Tempo slider range, relative to the tempo written in the score
+const minBpm = (base: number) => Math.max(20, Math.round(base * 0.3));
+const maxBpm = (base: number) => Math.round(base * 2);
+
 interface Voice {
   lineIndex: number;
+  // Position of this voice among all V: voices, as abcjs numbers its tracks
+  trackIndex: number;
   midiLineIndex: number;
   name: string;
   program: number;
@@ -204,22 +211,33 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
   const { isLoaded, ABCJS } = useABCJS();
   const containerRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLDivElement>(null);
-  const synthRef = useRef<any>(null);
-  const audioContextRef = useRef<any>(null);
+  // One abcjs SynthController for the life of the page; every change reloads it in place
+  const synthControlRef = useRef<any>(null);
   const cursorControlRef = useRef<CursorController | null>(null);
+  // Reloads run one after another, so quick clicks can't start a second, unstoppable playback
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const tempoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Score tempo (BPM at 100%) and the tempo the user picked
+  const [baseBpm, setBaseBpm] = useState<number | null>(null);
+  const [bpm, setBpm] = useState<number | null>(null);
   const [voices, setVoices] = useState<Voice[]>([]);
   const [currentAbcString, setCurrentAbcString] = useState("");
   // null = use the instruments written in the score
   const [instrument, setInstrument] = useState<number | null>(null);
+  // Latest voice list for async audio setup (state may lag behind)
+  const voicesRef = useRef<Voice[]>([]);
 
   // Parse voice definitions from ABC string
   const parseVoiceDefinitions = (abcString: string): Voice[] => {
     const voiceList: Voice[] = [];
     const lines = abcString.split('\n');
+    const voiceIds: string[] = [];
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
-      if (line.startsWith('V:') && line.includes('nm="')) {
+      const voiceId = line.match(/^V:\s*(\S+)/)?.[1];
+      if (voiceId && !voiceIds.includes(voiceId)) voiceIds.push(voiceId);
+      if (voiceId && line.includes('nm="')) {
         // Extract voice name from nm="Voice Name"
         const nameMatch = line.match(/nm="([^"]+)"/);
         const voiceName = nameMatch ? nameMatch[1] : `Voice ${voiceList.length + 1}`;
@@ -232,6 +250,7 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
 
           voiceList.push({
             lineIndex: i,
+            trackIndex: voiceIds.indexOf(voiceId),
             midiLineIndex: i + 1,
             name: voiceName,
             program: midiProgram,
@@ -245,14 +264,13 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
     return voiceList;
   };
 
-  // Update ABC string with new MIDI program values based on voice toggle states and the chosen instrument
+  // Update ABC string with the chosen instrument (muting is done with abcjs voicesOff, not here)
   const updateVoiceMidiPrograms = (abcString: string, voiceList: Voice[], instrumentProgram: number | null): string => {
     const lines = abcString.split('\n');
 
     voiceList.forEach(voice => {
       if (voice.midiLineIndex < lines.length) {
-        // Set program to 200 (mute) if disabled, otherwise the chosen instrument or the original value
-        const programValue = !voice.enabled ? 200 : instrumentProgram ?? voice.originalProgram;
+        const programValue = instrumentProgram ?? voice.originalProgram;
         lines[voice.midiLineIndex] = `%%MIDI program ${programValue}`;
       }
     });
@@ -267,10 +285,66 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
     const savedInstrument = loadInstrument();
     setInstrument(savedInstrument);
     setVoices(parsedVoices);
+    voicesRef.current = parsedVoices;
     setCurrentAbcString(updateVoiceMidiPrograms(abcString, parsedVoices, savedInstrument));
   }, [contents]);
 
-  // Render ABC notation and setup audio
+  // abcjs plays these tracks at volume 0
+  const audioParams = (voiceList: Voice[]) => ({
+    voicesOff: voiceList.filter((v) => !v.enabled).map((v) => v.trackIndex),
+    chordsOff: false,
+  });
+
+  const enqueue = (task: () => Promise<void>) => {
+    queueRef.current = queueRef.current
+      .then(task)
+      .catch((error) => console.error("Music player error:", error));
+  };
+
+  // Rebuild the audio of a loaded tune and carry on from the same spot.
+  // Pauses first if playing, applies the change, then resumes where it stopped.
+  const reloadPreservingPosition = async (ctrl: any, applyChange: () => void) => {
+    const wasPlaying = ctrl.isStarted;
+    const position = ctrl.percent || 0;
+    ctrl.pause();
+    ctrl.destroy();
+    ctrl.isStarted = false;
+    ctrl.isLoaded = false;
+    applyChange();
+    await ctrl.go();
+    ctrl.setProgress(position, ctrl.midiBuffer.duration * 1000);
+    if (wasPlaying) await ctrl.play();
+    ctrl.seek(position);
+  };
+
+  // When stopped, clicking a note plays it and moves the player there,
+  // so Play starts from that note
+  const handleNoteClick = (abcElem: any) => {
+    const ctrl = synthControlRef.current;
+    if (!ctrl || !ctrl.isLoaded || ctrl.isStarted || !ABCJS) return;
+
+    // Notes inside repeats have one time per pass; take the first
+    const times = abcElem.currentTrackMilliseconds;
+    const ms = Array.isArray(times) ? times[0] : times;
+    if (typeof ms === "number") {
+      // abcjs gives the time at score tempo; the player runs at warp %
+      ctrl.seek((ms / 1000) * (100 / ctrl.warp), "seconds");
+      const position = ctrl.timer.currentTime / ctrl.timer.lastMoment;
+      ctrl.setProgress(position, ctrl.midiBuffer.duration * 1000);
+    }
+
+    const pitches = abcElem.midiPitches;
+    if (pitches?.length) {
+      // A muted voice has volume 0; the clicked note should still be heard
+      const audible = pitches.map((p: any) => ({ ...p, volume: p.volume || 80 }));
+      const msPerMeasure = ctrl.visualObj.millisecondsPerMeasure() * (100 / ctrl.warp);
+      ABCJS.synth
+        .playEvent(audible, abcElem.midiGraceNotePitches, msPerMeasure)
+        .catch((error: unknown) => console.error("Error playing note:", error));
+    }
+  };
+
+  // Render ABC notation and (re)load audio whenever the tune text changes
   useEffect(() => {
     if (!isLoaded || !ABCJS || !containerRef.current || !audioRef.current) return;
 
@@ -280,107 +354,101 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
       return;
     }
 
-    try {
-      // Cleanup previous synth
-      if (synthRef.current) {
-        try {
-          synthRef.current.stop();
-        } catch (e) {
-          // Ignore cleanup errors
+    enqueue(async () => {
+      let visObj: any;
+      try {
+        visObj = ABCJS.renderAbc("music-viewer", abcString, {
+          responsive: "resize",
+          add_classes: true,
+          clickListener: handleNoteClick,
+        })[0];
+      } catch (error) {
+        console.error("Error rendering ABC:", error);
+        if (containerRef.current) {
+          containerRef.current.innerHTML = '<p class="text-red-500 p-4">Error rendering music notation</p>';
         }
+        return;
       }
-      if (audioContextRef.current) {
-        try {
-          audioContextRef.current.close();
-        } catch (e) {
-          // Ignore cleanup errors
+
+      if (!ABCJS.synth.supportsAudio()) return;
+
+      // Tempo as written in Q: (e.g. 1/8=150 shows 150), so it matches the score
+      const scoreBpm = Math.round(visObj.metaText?.tempo?.bpm || visObj.getBpm());
+      setBaseBpm(scoreBpm);
+      const shownBpm = (ctrl: any) => Math.round((ctrl.warp / 100) * scoreBpm);
+
+      let ctrl = synthControlRef.current;
+      if (!ctrl) {
+        if (!cursorControlRef.current) {
+          cursorControlRef.current = new CursorController("music-viewer");
         }
-      }
-
-      // Create cursor controller (always enabled)
-      const cursorControl = new CursorController("music-viewer");
-      cursorControl.setFollowCursor(true);
-      cursorControlRef.current = cursorControl;
-
-      // Render the score
-      const visObj = ABCJS.renderAbc("music-viewer", abcString, {
-        responsive: "resize",
-        add_classes: true,
-      })[0];
-
-      // Setup audio if supported
-      if (window.AudioContext || (window as any).webkitAudioContext) {
-        const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-        audioContextRef.current = audioContext;
-
-        const createSynth = new ABCJS.synth.CreateSynth();
-        synthRef.current = createSynth;
-
-        createSynth.init({
-          visualObj: visObj,
-          audioContext: audioContext,
-          millisecondsPerMeasure: visObj.millisecondsPerMeasure(),
-          options: {
-            multiChannel: true,
-          },
-        }).then(() => {
-          // Create synth controller
-          const synthControl = new ABCJS.synth.SynthController();
-          synthControl.load("#audio-controls", cursorControl, {
-            displayLoop: true,
-            displayRestart: true,
-            displayPlay: true,
-            displayProgress: true,
-            displayWarp: true,
-          });
-
-          synthControl.setTune(visObj, true, {
-            voicesOff: false,
-            chordsOff: false,
-          }).then(() => {
-            console.log("Successfully initialized audio");
-          }).catch((error: any) => {
-            console.error("Error setting tune:", error);
-          });
-        }).catch((error: any) => {
-          console.error("Error initializing synth:", error);
+        ctrl = new ABCJS.synth.SynthController();
+        ctrl.load("#audio-controls", cursorControlRef.current, {
+          displayLoop: true,
+          displayRestart: true,
+          displayPlay: true,
+          displayProgress: true,
+          displayWarp: false,
         });
+        synthControlRef.current = ctrl;
+        await ctrl.setTune(visObj, true, audioParams(voicesRef.current));
+        setBpm(shownBpm(ctrl));
+        return;
       }
-    } catch (error) {
-      console.error("Error rendering ABC:", error);
-      containerRef.current.innerHTML = '<p class="text-red-500 p-4">Error rendering music notation</p>';
-    }
+
+      // Instrument change: same notes, new MIDI programs
+      await reloadPreservingPosition(ctrl, () => {
+        ctrl.visualObj = visObj;
+      });
+      setBpm(shownBpm(ctrl));
+    });
   }, [isLoaded, ABCJS, currentAbcString]);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      if (synthRef.current) {
-        try {
-          synthRef.current.stop();
-        } catch (e) {
-          // Ignore cleanup errors
-        }
+      if (tempoTimerRef.current) clearTimeout(tempoTimerRef.current);
+      try {
+        synthControlRef.current?.destroy();
+      } catch {
+        // Ignore cleanup errors
       }
-      if (audioContextRef.current) {
-        try {
-          audioContextRef.current.close();
-        } catch (e) {
-          // Ignore cleanup errors
-        }
-      }
+      synthControlRef.current = null;
     };
   }, []);
+
+  // Tempo: the number updates at once, the audio is rebuilt once the slider settles
+  const handleTempoChange = (newBpm: number) => {
+    if (!baseBpm) return;
+    const clamped = Math.min(maxBpm(baseBpm), Math.max(minBpm(baseBpm), Math.round(newBpm)));
+    setBpm(clamped);
+    if (tempoTimerRef.current) clearTimeout(tempoTimerRef.current);
+    tempoTimerRef.current = setTimeout(() => {
+      enqueue(async () => {
+        const ctrl = synthControlRef.current;
+        if (!ctrl || !ctrl.visualObj) return;
+        await reloadPreservingPosition(ctrl, () => {
+          ctrl.warp = (clamped / baseBpm) * 100;
+        });
+      });
+    }, 350);
+  };
 
   const handleVoiceToggle = (voiceIndex: number) => {
     const updatedVoices = voices.map((v, idx) =>
       idx === voiceIndex ? { ...v, enabled: !v.enabled } : v
     );
     setVoices(updatedVoices);
+    voicesRef.current = updatedVoices;
 
-    // Update ABC string with new MIDI programs
-    const updatedAbcString = updateVoiceMidiPrograms(contents.allVoices || "", updatedVoices, instrument);
-    setCurrentAbcString(updatedAbcString);
+    // Only the audio changes, the score stays as rendered
+    enqueue(async () => {
+      const ctrl = synthControlRef.current;
+      if (!ctrl || !ctrl.visualObj) return;
+      await reloadPreservingPosition(ctrl, () => {
+        ctrl.options = audioParams(updatedVoices);
+      });
+    });
   };
 
   const handleInstrumentChange = (value: string) => {
@@ -403,8 +471,9 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
       <div className="sticky top-0 z-10 bg-background space-y-3 border-b pb-4 pt-2">
         <div id="audio-controls" ref={audioRef} />
 
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-2 border-t">
         {voices.length > 0 && (
-          <div className="flex flex-wrap items-center gap-3 pt-2 border-t">
+          <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 text-sm">
               <span>Instrument</span>
               <select
@@ -433,6 +502,52 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
             ))}
           </div>
         )}
+
+        {baseBpm !== null && bpm !== null && (
+          <div className="flex items-center gap-2 text-sm ml-auto">
+            <span>Tempo</span>
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-8 w-8"
+              onClick={() => handleTempoChange(bpm - 2)}
+              aria-label="Slower"
+            >
+              −
+            </Button>
+            <input
+              type="range"
+              min={minBpm(baseBpm)}
+              max={maxBpm(baseBpm)}
+              step={1}
+              value={bpm}
+              onChange={(e) => handleTempoChange(Number(e.target.value))}
+              className="w-40 sm:w-56 cursor-pointer accent-primary"
+              aria-label="Tempo"
+            />
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-8 w-8"
+              onClick={() => handleTempoChange(bpm + 2)}
+              aria-label="Faster"
+            >
+              +
+            </Button>
+            <span className="w-16 tabular-nums">{bpm} BPM</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8"
+              disabled={bpm === baseBpm}
+              onClick={() => handleTempoChange(baseBpm)}
+              title={`Score tempo: ${baseBpm} BPM`}
+            >
+              Reset
+            </Button>
+          </div>
+        )}
+        </div>
       </div>
 
       <div id="music-viewer" ref={containerRef} className="music-notation" />

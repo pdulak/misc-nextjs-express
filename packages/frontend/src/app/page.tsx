@@ -16,13 +16,19 @@ import {
 import Link from "next/link";
 
 export default function Home() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const [sheets, setSheets] = useState<MusicSheet[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (authLoading) return;
+    if (!user) {
+      setSheets([]);
+      setLoading(false);
+      return;
+    }
     fetchSheets();
-  }, []);
+  }, [user, authLoading]);
 
   const fetchSheets = async () => {
     try {
@@ -35,12 +41,16 @@ export default function Home() {
     }
   };
 
-  if (loading) {
+  if (authLoading || loading) {
     return (
       <div className="p-8">
         <p className="text-muted-foreground">Loading music sheets...</p>
       </div>
     );
+  }
+
+  if (!user) {
+    return null;
   }
 
   return (

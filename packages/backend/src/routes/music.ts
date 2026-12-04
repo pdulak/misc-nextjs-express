@@ -4,8 +4,8 @@ import { isAuthenticated } from "../middleware/auth";
 
 const router: Router = Router();
 
-// Public routes - GET list and GET single
-router.get("/", async (req, res) => {
+// List is for logged-in users only; a single sheet stays public (shared by link)
+router.get("/", isAuthenticated, async (req, res) => {
   try {
     const records = await Music.findAll({
       order: [["title", "ASC"]],
