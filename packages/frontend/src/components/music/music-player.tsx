@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useABCJS } from "@/hooks/use-abcjs";
 import type { MusicContents } from "@/lib/types";
 import { Button } from "@/components/ui/button";
+import { Play, Square, X } from "lucide-react";
 
 interface MusicPlayerProps {
   contents: MusicContents;
@@ -43,9 +44,53 @@ function saveInstrument(program: number | null) {
   }
 }
 
-// Tempo slider range, relative to the tempo written in the score
-const minBpm = (base: number) => Math.max(20, Math.round(base * 0.3));
-const maxBpm = (base: number) => Math.round(base * 2);
+// Tempo slider range, relative to the tempo written in the score, on the step grid
+const minBpm = (base: number, step: number) => Math.ceil(Math.max(20, base * 0.3) / step) * step;
+const maxBpm = (base: number, step: number) => Math.floor((base * 2) / step) * step;
+
+// abcjs counts its cursor clock in whole beats per minute (it rounds), but plays
+// the audio at the exact tempo, so a fractional beat tempo makes the cursor (and
+// the fragment loop) drift from the sound. Pick the smallest BPM step, in score
+// units, that keeps the abcjs beat tempo whole. Example: Q:1/8=150 in 2/4 counts
+// quarters, so 1 score BPM = 0.5 beat BPM and the step is 2.
+function tempoStepFor(beatsPerScoreBpm: number): number {
+  for (let step = 1; step <= 12; step++) {
+    const beats = step * beatsPerScoreBpm;
+    if (Math.abs(beats - Math.round(beats)) < 1e-6) return step;
+  }
+  return 1;
+}
+
+// Box in percent of the score wrapper, so it scales with the responsive SVG
+interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+// A looped fragment; times at score tempo, like abcjs currentTrackMilliseconds
+interface Selection {
+  startMs: number;
+  endMs: number;
+  box: Box;
+}
+
+const DRAG_THRESHOLD_PX = 6;
+// Fragment loop jumps back this long before the fragment's end (see the loop effect)
+const LOOP_EARLY_MS = 50;
+// Seeks land this much before the target note (see seekToScoreMs)
+const SEEK_LEAD_SEC = 0.005;
+
+const boxStyle = (box: Box) => ({
+  left: `${box.left}%`,
+  top: `${box.top}%`,
+  width: `${box.width}%`,
+  height: `${box.height}%`,
+});
+
+const firstValue = (value: number | number[] | undefined) =>
+  Array.isArray(value) ? value[0] : value;
 
 interface Voice {
   lineIndex: number;
@@ -219,6 +264,7 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
   const tempoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Score tempo (BPM at 100%) and the tempo the user picked
   const [baseBpm, setBaseBpm] = useState<number | null>(null);
+  const [tempoStep, setTempoStep] = useState(1);
   const [bpm, setBpm] = useState<number | null>(null);
   const [voices, setVoices] = useState<Voice[]>([]);
   const [currentAbcString, setCurrentAbcString] = useState("");
@@ -226,6 +272,14 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
   const [instrument, setInstrument] = useState<number | null>(null);
   // Latest voice list for async audio setup (state may lag behind)
   const voicesRef = useRef<Voice[]>([]);
+  // Fragment selection (drag over the score while stopped) and its loop playback
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const [dragBox, setDragBox] = useState<Box | null>(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const selectionRef = useRef<Selection | null>(null);
+  const [regionPlaying, setRegionPlaying] = useState(false);
+  // True while the mouse drags a selection, so the note click handler stays quiet
+  const draggingRef = useRef(false);
 
   // Parse voice definitions from ABC string
   const parseVoiceDefinitions = (abcString: string): Voice[] => {
@@ -317,21 +371,26 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
     ctrl.seek(position);
   };
 
+  // Move the player to a time given at score tempo (the player runs at warp %).
+  // Also updates ctrl.percent, which Play resumes from.
+  // Lands a hair before the note: at a changed tempo the exact time can round to
+  // just after the note start, and abcjs would then skip that note's cursor event.
+  const seekToScoreMs = (ctrl: any, ms: number) => {
+    ctrl.seek(Math.max(0, (ms / 1000) * (100 / ctrl.warp) - SEEK_LEAD_SEC), "seconds");
+    const position = ctrl.timer.currentTime / ctrl.timer.lastMoment;
+    ctrl.setProgress(position, ctrl.midiBuffer.duration * 1000);
+  };
+
   // When stopped, clicking a note plays it and moves the player there,
   // so Play starts from that note
   const handleNoteClick = (abcElem: any) => {
     const ctrl = synthControlRef.current;
+    if (draggingRef.current) return;
     if (!ctrl || !ctrl.isLoaded || ctrl.isStarted || !ABCJS) return;
 
     // Notes inside repeats have one time per pass; take the first
-    const times = abcElem.currentTrackMilliseconds;
-    const ms = Array.isArray(times) ? times[0] : times;
-    if (typeof ms === "number") {
-      // abcjs gives the time at score tempo; the player runs at warp %
-      ctrl.seek((ms / 1000) * (100 / ctrl.warp), "seconds");
-      const position = ctrl.timer.currentTime / ctrl.timer.lastMoment;
-      ctrl.setProgress(position, ctrl.midiBuffer.duration * 1000);
-    }
+    const ms = firstValue(abcElem.currentTrackMilliseconds);
+    if (typeof ms === "number") seekToScoreMs(ctrl, ms);
 
     const pitches = abcElem.midiPitches;
     if (pitches?.length) {
@@ -375,6 +434,7 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
       // Tempo as written in Q: (e.g. 1/8=150 shows 150), so it matches the score
       const scoreBpm = Math.round(visObj.metaText?.tempo?.bpm || visObj.getBpm());
       setBaseBpm(scoreBpm);
+      setTempoStep(tempoStepFor(visObj.getBpm() / scoreBpm));
       const shownBpm = (ctrl: any) => Math.round((ctrl.warp / 100) * scoreBpm);
 
       let ctrl = synthControlRef.current;
@@ -417,10 +477,198 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
     };
   }, []);
 
+  const updateSelection = (next: Selection | null) => {
+    selectionRef.current = next;
+    setSelection(next);
+  };
+
+  // Time span of the notes whose drawing touches the box (client coordinates)
+  const findSelectedSpan = (rect: { left: number; top: number; right: number; bottom: number }) => {
+    const tune = synthControlRef.current?.visualObj;
+    if (!tune) return null;
+    const hits: { ms: number; wholeNotes: number }[] = [];
+    let msPerWholeNote = 0;
+
+    for (const line of tune.lines ?? []) {
+      for (const staff of line.staff ?? []) {
+        for (const voice of staff.voices ?? []) {
+          for (const el of voice) {
+            if (el.el_type !== "note") continue;
+            const ms = firstValue(el.currentTrackMilliseconds);
+            const wholeNotes = firstValue(el.currentTrackWholeNotes);
+            if (typeof ms !== "number") continue;
+            if (!msPerWholeNote && wholeNotes) msPerWholeNote = ms / wholeNotes;
+            // A note counts when the centre of its notehead is inside the box. The note's
+            // SVG group also holds its lyric syllable, which is often wider than the note
+            // and would pull in neighbours, so lyrics and other text are left out.
+            const inside = (el.abselem?.elemset ?? []).some((group: Element | null) => {
+              if (!group) return false;
+              const heads = group.querySelectorAll(".abcjs-notehead");
+              const parts = heads.length
+                ? Array.from(heads)
+                : Array.from(group.children).filter((c) => c.tagName.toLowerCase() !== "text");
+              return parts.some((part) => {
+                const b = part.getBoundingClientRect();
+                const cx = b.left + b.width / 2;
+                const cy = b.top + b.height / 2;
+                return cx >= rect.left && cx <= rect.right && cy >= rect.top && cy <= rect.bottom;
+              });
+            });
+            if (inside) hits.push({ ms, wholeNotes: el.duration || 0 });
+          }
+        }
+      }
+    }
+    if (hits.length === 0) return null;
+
+    if (!msPerWholeNote) {
+      const meter = tune.getMeterFraction();
+      msPerWholeNote = tune.millisecondsPerMeasure() / (meter.num / meter.den);
+    }
+    const startMs = Math.min(...hits.map((h) => h.ms));
+    const endMs = Math.max(...hits.map((h) => h.ms + h.wholeNotes * msPerWholeNote));
+    return endMs > startMs ? { startMs, endMs } : null;
+  };
+
+  const toPercentBox = (x1: number, y1: number, x2: number, y2: number): Box | null => {
+    const wrapper = wrapperRef.current?.getBoundingClientRect();
+    if (!wrapper || !wrapper.width || !wrapper.height) return null;
+    return {
+      left: ((Math.min(x1, x2) - wrapper.left) / wrapper.width) * 100,
+      top: ((Math.min(y1, y2) - wrapper.top) / wrapper.height) * 100,
+      width: (Math.abs(x2 - x1) / wrapper.width) * 100,
+      height: (Math.abs(y2 - y1) / wrapper.height) * 100,
+    };
+  };
+
+  // Leave fragment mode. The loop button state decides whole-tune looping again.
+  const clearSelection = (stopPlayback: boolean) => {
+    const ctrl = synthControlRef.current;
+    const hadSelection = selectionRef.current !== null;
+    updateSelection(null);
+    setRegionPlaying(false);
+    if (!ctrl || !hadSelection) return;
+    ctrl.isLooping = !!audioRef.current?.querySelector(".abcjs-midi-loop.abcjs-pushed");
+    if (stopPlayback && ctrl.isStarted) {
+      enqueue(async () => {
+        if (ctrl.isStarted) await ctrl.play(); // play() toggles: this pauses
+      });
+    }
+  };
+
+  // Drag over the score (only while stopped) to select a fragment
+  const handleScoreMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    const ctrl = synthControlRef.current;
+    if (!ctrl || !ctrl.isLoaded || ctrl.isStarted) return;
+    e.preventDefault(); // no text selection while dragging
+    const startX = e.clientX;
+    const startY = e.clientY;
+
+    const onMove = (ev: MouseEvent) => {
+      if (!draggingRef.current) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < DRAG_THRESHOLD_PX) return;
+        draggingRef.current = true;
+      }
+      setDragBox(toPercentBox(startX, startY, ev.clientX, ev.clientY));
+    };
+
+    const onUp = (ev: MouseEvent) => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (!draggingRef.current) {
+        // Plain click: abcjs already handled the note; leave fragment mode
+        clearSelection(false);
+        return;
+      }
+      draggingRef.current = false;
+      setDragBox(null);
+      const span = findSelectedSpan({
+        left: Math.min(startX, ev.clientX),
+        right: Math.max(startX, ev.clientX),
+        top: Math.min(startY, ev.clientY),
+        bottom: Math.max(startY, ev.clientY),
+      });
+      const box = toPercentBox(startX, startY, ev.clientX, ev.clientY);
+      if (!span || !box) {
+        clearSelection(false);
+        return;
+      }
+      updateSelection({ ...span, box });
+      setRegionPlaying(false);
+      const c = synthControlRef.current;
+      if (c?.isLoaded) seekToScoreMs(c, span.startMs);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const handleRegionPlayStop = () => {
+    const sel = selectionRef.current;
+    if (!sel) return;
+    if (regionPlaying) {
+      setRegionPlaying(false);
+      enqueue(async () => {
+        const ctrl = synthControlRef.current;
+        if (!ctrl) return;
+        if (ctrl.isStarted) await ctrl.play(); // pauses
+        ctrl.isLooping = !!audioRef.current?.querySelector(".abcjs-midi-loop.abcjs-pushed");
+        seekToScoreMs(ctrl, sel.startMs);
+      });
+      return;
+    }
+    setRegionPlaying(true);
+    enqueue(async () => {
+      const ctrl = synthControlRef.current;
+      if (!ctrl || !ctrl.isLoaded) return;
+      // If the fragment runs to the end of the tune, abcjs must not stop there
+      ctrl.isLooping = true;
+      seekToScoreMs(ctrl, sel.startMs);
+      if (!ctrl.isStarted) await ctrl.play();
+    });
+  };
+
+  // Loop the fragment: when playback reaches its end (or abcjs wrapped to the
+  // start of the tune), jump back to the fragment start. Reads the live warp,
+  // so tempo changes keep working. abcjs plays one pre-rendered buffer and its
+  // clock only updates once per frame, so jump a little early: otherwise the
+  // start of the next note is heard before the jump.
+  useEffect(() => {
+    if (!regionPlaying) return;
+    let frame = 0;
+    const check = () => {
+      const ctrl = synthControlRef.current;
+      const sel = selectionRef.current;
+      if (ctrl && sel && ctrl.isStarted && ctrl.timer && ctrl.isLoaded) {
+        const scale = 100 / ctrl.warp;
+        const now = ctrl.timer.currentTime;
+        if (now >= sel.endMs * scale - LOOP_EARLY_MS || now < sel.startMs * scale - 100) {
+          seekToScoreMs(ctrl, sel.startMs);
+        }
+      }
+      frame = requestAnimationFrame(check);
+    };
+    frame = requestAnimationFrame(check);
+    return () => cancelAnimationFrame(frame);
+  }, [regionPlaying]);
+
+  // Any click on the main player bar ends fragment mode; the click then does its usual job
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    const onMainControls = () => {
+      if (selectionRef.current) clearSelection(false);
+    };
+    el.addEventListener("mousedown", onMainControls, true);
+    return () => el.removeEventListener("mousedown", onMainControls, true);
+  }, [isLoaded]);
+
   // Tempo: the number updates at once, the audio is rebuilt once the slider settles
   const handleTempoChange = (newBpm: number) => {
     if (!baseBpm) return;
-    const clamped = Math.min(maxBpm(baseBpm), Math.max(minBpm(baseBpm), Math.round(newBpm)));
+    const snapped = Math.round(newBpm / tempoStep) * tempoStep;
+    const clamped = Math.min(maxBpm(baseBpm, tempoStep), Math.max(minBpm(baseBpm, tempoStep), snapped));
     setBpm(clamped);
     if (tempoTimerRef.current) clearTimeout(tempoTimerRef.current);
     tempoTimerRef.current = setTimeout(() => {
@@ -457,6 +705,9 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
     saveInstrument(program);
     setCurrentAbcString(updateVoiceMidiPrograms(contents.allVoices || "", voices, program));
   };
+
+  // −/+ move about 2 BPM, in whole slider steps
+  const buttonStep = tempoStep * Math.max(1, Math.round(2 / tempoStep));
 
   if (!isLoaded) {
     return <div className="p-4 text-muted-foreground">Loading music notation library...</div>;
@@ -510,16 +761,16 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
               variant="outline"
               size="icon"
               className="h-8 w-8"
-              onClick={() => handleTempoChange(bpm - 2)}
+              onClick={() => handleTempoChange(bpm - buttonStep)}
               aria-label="Slower"
             >
               −
             </Button>
             <input
               type="range"
-              min={minBpm(baseBpm)}
-              max={maxBpm(baseBpm)}
-              step={1}
+              min={minBpm(baseBpm, tempoStep)}
+              max={maxBpm(baseBpm, tempoStep)}
+              step={tempoStep}
               value={bpm}
               onChange={(e) => handleTempoChange(Number(e.target.value))}
               className="w-40 sm:w-56 cursor-pointer accent-primary"
@@ -529,7 +780,7 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
               variant="outline"
               size="icon"
               className="h-8 w-8"
-              onClick={() => handleTempoChange(bpm + 2)}
+              onClick={() => handleTempoChange(bpm + buttonStep)}
               aria-label="Faster"
             >
               +
@@ -550,7 +801,48 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
         </div>
       </div>
 
-      <div id="music-viewer" ref={containerRef} className="music-notation" />
+      <div ref={wrapperRef} className="relative select-none" onMouseDown={handleScoreMouseDown}>
+        <div id="music-viewer" ref={containerRef} className="music-notation" />
+
+        {dragBox && (
+          <div
+            className="absolute pointer-events-none border-2 border-dashed border-blue-500 bg-blue-500/10 rounded"
+            style={boxStyle(dragBox)}
+          />
+        )}
+
+        {selection && !dragBox && (
+          <div
+            className="absolute pointer-events-none border-2 border-blue-500 bg-blue-500/10 rounded"
+            style={boxStyle(selection.box)}
+          >
+            <div
+              className="pointer-events-auto absolute right-0 bottom-full mb-1 flex gap-1"
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <Button
+                size="icon"
+                className="h-7 w-7"
+                onClick={handleRegionPlayStop}
+                aria-label={regionPlaying ? "Stop fragment" : "Play fragment in a loop"}
+                title={regionPlaying ? "Stop" : "Play in a loop"}
+              >
+                {regionPlaying ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              </Button>
+              <Button
+                size="icon"
+                variant="outline"
+                className="h-7 w-7 bg-background"
+                onClick={() => clearSelection(true)}
+                aria-label="Clear selection"
+                title="Clear selection"
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
