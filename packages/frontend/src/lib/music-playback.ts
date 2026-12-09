@@ -63,57 +63,67 @@ export function clampBpm(value: number, base: number, step: number): number {
 }
 
 export interface Voice {
+  // Line of the voice's first V: declaration
   lineIndex: number;
   // Position of this voice among all V: voices, as abcjs numbers its tracks
   trackIndex: number;
-  midiLineIndex: number;
+  // The %%MIDI program line right after the declaration, if the score has one
+  midiLineIndex: number | null;
   name: string;
-  program: number;
-  originalProgram: number;
+  // Instrument written in the score (null = none, abcjs plays piano)
+  originalProgram: number | null;
   enabled: boolean;
 }
 
-// Voices declared as V: ... nm="Name" followed by a %%MIDI program line
-export function parseVoiceDefinitions(abcString: string): Voice[] {
-  const voiceList: Voice[] = [];
-  const lines = abcString.split("\n");
-  const voiceIds: string[] = [];
+const MIDI_PROGRAM = "%%MIDI program";
 
+// One entry per voice, in order of first appearance. A voice is declared by a
+// "V:<id> ..." line; its name comes from nm="..." (else the id). A tune without
+// V: lines is a single voice; its instrument line goes after the K: header line.
+export function parseVoiceDefinitions(abcString: string): Voice[] {
+  const lines = abcString.split("\n");
+  const voiceList: Voice[] = [];
+  const midiAfter = (i: number) => {
+    const next = i + 1 < lines.length ? lines[i + 1].trim() : "";
+    if (!next.startsWith(MIDI_PROGRAM)) return { midiLineIndex: null, originalProgram: null };
+    const program = parseInt(next.slice(MIDI_PROGRAM.length).trim(), 10);
+    return { midiLineIndex: i + 1, originalProgram: Number.isNaN(program) ? null : program };
+  };
+
+  const seen = new Set<string>();
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     const voiceId = line.match(/^V:\s*(\S+)/)?.[1];
-    if (voiceId && !voiceIds.includes(voiceId)) voiceIds.push(voiceId);
-    if (voiceId && line.includes('nm="')) {
-      const nameMatch = line.match(/nm="([^"]+)"/);
-      const voiceName = nameMatch ? nameMatch[1] : `Voice ${voiceList.length + 1}`;
-      const nextLine = i + 1 < lines.length ? lines[i + 1].trim() : "";
+    if (!voiceId || seen.has(voiceId)) continue;
+    seen.add(voiceId);
+    const name = line.match(/nm="([^"]+)"/)?.[1] ?? voiceId;
+    voiceList.push({ lineIndex: i, trackIndex: voiceList.length, name, enabled: true, ...midiAfter(i) });
+  }
 
-      if (nextLine.startsWith("%%MIDI program")) {
-        const midiProgram = parseInt(nextLine.split("%%MIDI program")[1].trim(), 10);
-        voiceList.push({
-          lineIndex: i,
-          trackIndex: voiceIds.indexOf(voiceId),
-          midiLineIndex: i + 1,
-          name: voiceName,
-          program: midiProgram,
-          originalProgram: midiProgram,
-          enabled: true,
-        });
-      }
+  if (voiceList.length === 0) {
+    const keyLine = lines.findIndex((l) => /^K:/.test(l.trim()));
+    if (keyLine >= 0) {
+      voiceList.push({ lineIndex: keyLine, trackIndex: 0, name: "Melody", enabled: true, ...midiAfter(keyLine) });
     }
   }
 
   return voiceList;
 }
 
-// ABC string with the chosen instrument (muting is done with abcjs voicesOff, not here)
+// ABC string with the chosen instrument (muting is done with abcjs voicesOff, not here).
+// Voices without a %%MIDI program line get one inserted when an instrument is chosen.
 export function applyInstrument(abcString: string, voiceList: Voice[], instrumentProgram: number | null): string {
   const lines = abcString.split("\n");
-  voiceList.forEach((voice) => {
-    if (voice.midiLineIndex < lines.length) {
-      lines[voice.midiLineIndex] = `%%MIDI program ${instrumentProgram ?? voice.originalProgram}`;
+  // Bottom-up, so inserted lines don't shift the indexes still to be processed
+  const ordered = [...voiceList].sort((a, b) => b.lineIndex - a.lineIndex);
+  for (const voice of ordered) {
+    const program = instrumentProgram ?? voice.originalProgram;
+    if (voice.midiLineIndex !== null && voice.midiLineIndex < lines.length) {
+      if (program !== null) lines[voice.midiLineIndex] = `${MIDI_PROGRAM} ${program}`;
+    } else if (program !== null && voice.lineIndex < lines.length) {
+      lines.splice(voice.lineIndex + 1, 0, `${MIDI_PROGRAM} ${program}`);
     }
-  });
+  }
   return lines.join("\n");
 }
 

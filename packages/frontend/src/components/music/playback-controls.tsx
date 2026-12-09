@@ -30,7 +30,8 @@ export function VoiceControls({ voices, instrument, onInstrumentChange, onVoiceT
           ))}
         </select>
       </label>
-      {voices.map((voice, idx) => (
+      {/* Muting the only voice would just be silence */}
+      {voices.length > 1 && voices.map((voice, idx) => (
         <label key={idx} className="flex items-center gap-2 text-sm cursor-pointer">
           <input
             type="checkbox"
