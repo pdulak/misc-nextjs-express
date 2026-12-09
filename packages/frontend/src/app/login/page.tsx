@@ -24,6 +24,15 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  // Google login failures come back as ?error=... from the backend callback
+  useEffect(() => {
+    const googleError = new URLSearchParams(window.location.search).get("error");
+    if (googleError) {
+      setError(googleError);
+      router.replace("/login");
+    }
+  }, [router]);
+
   useEffect(() => {
     if (!loading && user) {
       router.replace("/");

@@ -17,7 +17,8 @@ passport.serializeUser((user, done) => {
 passport.deserializeUser(async (id: number, done) => {
   try {
     const user = await User.findByPk(id);
-    done(null, user);
+    // Deactivated (or deleted) accounts lose their existing sessions
+    done(null, user?.is_active ? user : false);
   } catch (err) {
     done(err);
   }

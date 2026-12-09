@@ -132,13 +132,23 @@ router.get(
   passport.authenticate("google", { scope: ["profile", "email"] })
 );
 
-router.get(
-  "/google/callback",
-  passport.authenticate("google", { failureRedirect: "/login" }),
-  (_req, res) => {
-    res.redirect(process.env.WEBSITE_URL || "http://localhost:3000");
-  }
-);
+router.get("/google/callback", (req, res, next) => {
+  const websiteUrl = process.env.WEBSITE_URL || "http://localhost:3000";
+  passport.authenticate(
+    "google",
+    (err: Error | null, user: InstanceType<typeof User> | false, info?: { message?: string }) => {
+      if (err) return next(err);
+      if (!user) {
+        const message = info?.message || "Google login failed";
+        return res.redirect(`${websiteUrl}/login?error=${encodeURIComponent(message)}`);
+      }
+      req.login(user, (loginErr) => {
+        if (loginErr) return next(loginErr);
+        res.redirect(websiteUrl);
+      });
+    }
+  )(req, res, next);
+});
 
 router.post("/logout", (req, res) => {
   req.logout((err) => {

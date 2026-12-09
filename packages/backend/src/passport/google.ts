@@ -16,18 +16,17 @@ export function createGoogleStrategy() {
     async (_accessToken, _refreshToken, profile, done) => {
       try {
         const email = profile.emails?.[0]?.value;
-        if (!email) {
-          return done(null, false, { message: "No email from Google" });
+        if (!email || profile._json.email_verified === false) {
+          return done(null, false, { message: "No verified email from Google" });
         }
 
-        let user = await User.findOne({ where: { email } });
+        // Google login is only for existing accounts - never create users here
+        const user = await User.findOne({ where: { email } });
         if (!user) {
-          user = await User.create({
-            email,
-            name: profile.displayName,
-            uuid: profile.id,
-            is_active: true,
-          });
+          return done(null, false, { message: "No account exists for this Google email" });
+        }
+        if (!user.is_active) {
+          return done(null, false, { message: "Account is not activated" });
         }
 
         return done(null, user);
