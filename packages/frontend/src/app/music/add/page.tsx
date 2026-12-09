@@ -41,9 +41,7 @@ export default function AddMusicPage() {
         title,
         contents: JSON.stringify(contents),
       });
-      // Navigate to edit page with newly created ID
-      const newId = response.id;
-      router.push(`/music/edit/${newId}?created=true`);
+      router.push(`/music/edit/${response.uuid}?created=true`);
     } catch (error) {
       handleMusicError(error, "Failed to create music sheet");
     } finally {

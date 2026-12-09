@@ -1,6 +1,24 @@
 import { Router } from "express";
 import { Music } from "../models";
 import { isAuthenticated } from "../middleware/auth";
+import { PUBLIC_ID_PATTERN } from "../lib/public-id";
+
+// Sheets up to this ID were shared by numeric URL before public IDs existed;
+// they stay reachable by ID (frontend redirects to the uuid URL). Newer ones are uuid-only.
+const LEGACY_MAX_ID = 32;
+
+function findByUuid(key: string) {
+  return PUBLIC_ID_PATTERN.test(key) ? Music.findOne({ where: { uuid: key } }) : null;
+}
+
+function findByUuidOrLegacyId(key: string) {
+  if (PUBLIC_ID_PATTERN.test(key)) return findByUuid(key);
+  if (/^\d+$/.test(key)) {
+    const id = Number(key);
+    if (id >= 1 && id <= LEGACY_MAX_ID) return Music.findByPk(id);
+  }
+  return null;
+}
 
 const router: Router = Router();
 
@@ -16,9 +34,9 @@ router.get("/", isAuthenticated, async (req, res) => {
   }
 });
 
-router.get("/:id", async (req, res) => {
+router.get("/:key", async (req, res) => {
   try {
-    const record = await Music.findByPk(req.params.id);
+    const record = await findByUuidOrLegacyId(req.params.key);
     if (!record) {
       return res.status(404).json({ message: "Music sheet not found" });
     }
@@ -48,9 +66,9 @@ router.post("/", isAuthenticated, async (req, res) => {
   }
 });
 
-router.put("/:id", isAuthenticated, async (req, res) => {
+router.put("/:uuid", isAuthenticated, async (req, res) => {
   try {
-    const record = await Music.findByPk(req.params.id);
+    const record = await findByUuid(req.params.uuid);
     if (!record) {
       return res.status(404).json({ message: "Music sheet not found" });
     }
@@ -69,9 +87,9 @@ router.put("/:id", isAuthenticated, async (req, res) => {
   }
 });
 
-router.delete("/:id", isAuthenticated, async (req, res) => {
+router.delete("/:uuid", isAuthenticated, async (req, res) => {
   try {
-    const record = await Music.findByPk(req.params.id);
+    const record = await findByUuid(req.params.uuid);
     if (!record) {
       return res.status(404).json({ message: "Music sheet not found" });
     }

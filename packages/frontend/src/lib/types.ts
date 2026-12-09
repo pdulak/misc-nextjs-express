@@ -38,6 +38,7 @@ export interface BloodPressureRecord {
 
 export interface MusicSheet {
   id: number;
+  uuid: string;
   title: string;
   contents: string;
   createdAt: string;

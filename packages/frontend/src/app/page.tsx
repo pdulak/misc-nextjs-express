@@ -83,13 +83,13 @@ export default function Home() {
                   {new Date(sheet.updatedAt).toLocaleDateString()}
                 </TableCell>
                 <TableCell className="text-right space-x-2">
-                  <Link href={`/music/view/${sheet.id}`}>
+                  <Link href={`/music/view/${sheet.uuid}`}>
                     <Button variant="outline" size="sm">
                       View
                     </Button>
                   </Link>
                   {user && (
-                    <Link href={`/music/edit/${sheet.id}`}>
+                    <Link href={`/music/edit/${sheet.uuid}`}>
                       <Button variant="outline" size="sm">
                         Edit
                       </Button>

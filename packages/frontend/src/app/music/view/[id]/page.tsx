@@ -1,6 +1,7 @@
 "use client";
 
-import { useRouter, useParams } from "next/navigation";
+import { useEffect } from "react";
+import { useRouter, useParams, notFound } from "next/navigation";
 import { useAuth } from "@/context/auth-context";
 import { useMusicSheet } from "@/hooks/use-music-sheet";
 import { Button } from "@/components/ui/button";
@@ -13,9 +14,17 @@ export default function ViewMusicPage() {
   const params = useParams();
   const id = params.id as string;
 
-  const { sheet, contents, loading } = useMusicSheet(id);
+  const { sheet, contents, loading, notFound: sheetNotFound } = useMusicSheet(id);
+  // Opened via a legacy numeric URL - move to the canonical uuid URL
+  const needsRedirect = !!sheet && sheet.uuid !== id;
 
-  if (loading) {
+  useEffect(() => {
+    if (needsRedirect) router.replace(`/music/view/${sheet.uuid}`);
+  }, [needsRedirect, sheet, router]);
+
+  if (sheetNotFound) notFound();
+
+  if (loading || needsRedirect) {
     return (
       <div className="p-8">
         <p className="text-muted-foreground">Loading music sheet...</p>
@@ -39,7 +48,7 @@ export default function ViewMusicPage() {
             <Button variant="outline" onClick={() => router.push("/")}>
               Back to List
             </Button>
-            <Link href={`/music/edit/${sheet.id}`}>
+            <Link href={`/music/edit/${sheet.uuid}`}>
               <Button>Edit</Button>
             </Link>
           </>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useRouter, useParams, useSearchParams } from "next/navigation";
+import { useRouter, useParams, useSearchParams, notFound } from "next/navigation";
 import { useRequireAuth } from "@/hooks/use-require-auth";
 import { useMusicSheet } from "@/hooks/use-music-sheet";
 import { api } from "@/lib/api";
@@ -18,12 +18,18 @@ export default function EditMusicPage() {
   const searchParams = useSearchParams();
   const id = params.id as string;
 
-  const { sheet, contents: initialContents, loading } = useMusicSheet(id);
+  const { sheet, contents: initialContents, loading, notFound: sheetNotFound } = useMusicSheet(id);
+  // Opened via a legacy numeric URL - move to the canonical uuid URL
+  const needsRedirect = !!sheet && sheet.uuid !== id;
   const [title, setTitle] = useState("");
   const [abcContent, setAbcContent] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+
+  useEffect(() => {
+    if (needsRedirect) router.replace(`/music/edit/${sheet.uuid}`);
+  }, [needsRedirect, sheet, router]);
 
   // Show success message if redirected from add page
   useEffect(() => {
@@ -61,7 +67,7 @@ export default function EditMusicPage() {
     setSuccessMessage("");
 
     try {
-      await api.put(`/music/${id}`, {
+      await api.put(`/music/${sheet!.uuid}`, {
         title,
         contents: JSON.stringify(contents),
       });
@@ -75,14 +81,16 @@ export default function EditMusicPage() {
 
   const handleDelete = async () => {
     try {
-      await api.delete(`/music/${id}`);
+      await api.delete(`/music/${sheet!.uuid}`);
       router.push("/");
     } catch (error) {
       handleMusicError(error, "Failed to delete music sheet");
     }
   };
 
-  if (loading) {
+  if (sheetNotFound) notFound();
+
+  if (loading || needsRedirect) {
     return (
       <div className="p-8">
         <p className="text-muted-foreground">Loading music sheet...</p>

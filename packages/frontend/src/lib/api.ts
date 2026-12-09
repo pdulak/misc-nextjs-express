@@ -1,5 +1,12 @@
 const BASE_URL = process.env.API_URL || "http://localhost:3001";
 
+export class ApiError extends Error {
+  constructor(message: string, public status: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 async function request(method: string, path: string, body?: unknown) {
   const res = await fetch(`${BASE_URL}${path}`, {
     method,
@@ -10,7 +17,7 @@ async function request(method: string, path: string, body?: unknown) {
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.message || `Request failed: ${res.status}`);
+    throw new ApiError(data.message || `Request failed: ${res.status}`, res.status);
   }
 
   return res.json();
@@ -25,7 +32,7 @@ async function requestUpload(path: string, formData: FormData) {
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.message || `Request failed: ${res.status}`);
+    throw new ApiError(data.message || `Request failed: ${res.status}`, res.status);
   }
 
   return res.json();

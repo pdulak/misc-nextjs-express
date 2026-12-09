@@ -47,7 +47,9 @@ Frontend uses a fetch wrapper (`src/lib/api.ts`) that always sends `credentials:
 - **Permission** / **UserPermission** — many-to-many permission system; checked via `hasPermission(code)` middleware
 - **FeatureFlag** — single-row table toggling `registrationActive` and `forgotPasswordActive`
 
-Associations defined in `packages/backend/src/models/index.ts`. Database auto-syncs on startup (no migrations).
+Associations defined in `packages/backend/src/models/index.ts`. On startup the backend first runs pending migrations from `packages/backend/migrations/` (own runner in `src/lib/migrate.ts`, tracked in `SequelizeMeta`, sequelize-cli compatible), then `sequelize.sync()` creates any missing tables. `sync()` never alters existing tables, so schema changes to existing tables need a migration (make it idempotent and skip when the table doesn't exist yet - fresh DBs get it from `sync()`).
+
+- **Music** sheets are addressed in URLs by `uuid` (random 16-char alphanumeric), not `id`. Legacy numeric IDs ≤ 32 still resolve on `GET /music/:key` and the frontend redirects to the uuid URL; higher IDs return 404.
 
 ### Frontend patterns
 

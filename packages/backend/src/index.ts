@@ -7,6 +7,7 @@ import cors from "cors";
 import session from "express-session";
 import passport from "./passport";
 import sequelize from "./config/database";
+import { runMigrations } from "./lib/migrate";
 import authRoutes from "./routes/auth";
 import userRoutes from "./routes/users";
 import featureFlagRoutes from "./routes/feature-flags";
@@ -75,6 +76,7 @@ app.get("/health", (_req, res) => {
 
 async function start() {
   try {
+    await runMigrations(sequelize);
     await sequelize.sync();
     console.log("Database synced");
 
