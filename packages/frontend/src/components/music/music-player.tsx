@@ -5,60 +5,25 @@ import { useABCJS } from "@/hooks/use-abcjs";
 import type { MusicContents } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Play, Square, X } from "lucide-react";
+import {
+  applyInstrument,
+  audioParams,
+  clampBpm,
+  loadInstrument,
+  parseVoiceDefinitions,
+  reloadPreservingPosition,
+  saveInstrument,
+  scoreTempo,
+  type Voice,
+} from "@/lib/music-playback";
+import { TempoControls, VoiceControls } from "@/components/music/playback-controls";
 
 interface MusicPlayerProps {
   contents: MusicContents;
-  title: string;
-}
-
-const INSTRUMENTS: { program: number; name: string }[] = [
-  { program: 0, name: "Grand piano" },
-  { program: 5, name: "Electric piano" },
-  { program: 52, name: "Choir (aah)" },
-  { program: 53, name: "Voice (ooh)" },
-  { program: 19, name: "Church organ" },
-  { program: 20, name: "Reed organ" },
-  { program: 48, name: "Strings" },
-  { program: 73, name: "Flute" },
-  { program: 71, name: "Clarinet" },
-  { program: 89, name: "Warm pad" },
-];
-const INSTRUMENT_STORAGE_KEY = "music-player-instrument";
-
-function loadInstrument(): number | null {
-  try {
-    const stored = localStorage.getItem(INSTRUMENT_STORAGE_KEY);
-    const value = Number(stored);
-    return stored !== null && INSTRUMENTS.some((i) => i.program === value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveInstrument(program: number | null) {
-  try {
-    if (program === null) localStorage.removeItem(INSTRUMENT_STORAGE_KEY);
-    else localStorage.setItem(INSTRUMENT_STORAGE_KEY, String(program));
-  } catch {
-    // Storage unavailable (private mode etc.): the choice just isn't remembered
-  }
-}
-
-// Tempo slider range, relative to the tempo written in the score, on the step grid
-const minBpm = (base: number, step: number) => Math.ceil(Math.max(20, base * 0.3) / step) * step;
-const maxBpm = (base: number, step: number) => Math.floor((base * 2) / step) * step;
-
-// abcjs counts its cursor clock in whole beats per minute (it rounds), but plays
-// the audio at the exact tempo, so a fractional beat tempo makes the cursor (and
-// the fragment loop) drift from the sound. Pick the smallest BPM step, in score
-// units, that keeps the abcjs beat tempo whole. Example: Q:1/8=150 in 2/4 counts
-// quarters, so 1 score BPM = 0.5 beat BPM and the step is 2.
-function tempoStepFor(beatsPerScoreBpm: number): number {
-  for (let step = 1; step <= 12; step++) {
-    const beats = step * beatsPerScoreBpm;
-    if (Math.abs(beats - Math.round(beats)) < 1e-6) return step;
-  }
-  return 1;
+  // Shown as the page heading (view page); the editor preview has none
+  title?: string;
+  // Controls stop sticking to the top (e.g. while a dialog is open)
+  disableSticky?: boolean;
 }
 
 // Box in percent of the score wrapper, so it scales with the responsive SVG
@@ -92,15 +57,15 @@ const boxStyle = (box: Box) => ({
 const firstValue = (value: number | number[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
-interface Voice {
-  lineIndex: number;
-  // Position of this voice among all V: voices, as abcjs numbers its tracks
-  trackIndex: number;
-  midiLineIndex: number;
-  name: string;
-  program: number;
-  originalProgram: number;
-  enabled: boolean;
+// Nearest ancestor that scrolls vertically (null = the window scrolls)
+function scrollParent(el: Element): HTMLElement | null {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const overflowY = getComputedStyle(node).overflowY;
+    if ((overflowY === "auto" || overflowY === "scroll") && node.scrollHeight > node.clientHeight) {
+      return node;
+    }
+  }
+  return null;
 }
 
 // CursorController class (ported from source)
@@ -177,47 +142,38 @@ class CursorController {
     if (this.lastCursorMiddle === cursorMiddle) return;
     this.lastCursorMiddle = cursorMiddle;
 
-    // Get the SVG element's viewport information
-    const svgRect = svgElement.getBoundingClientRect();
-
-    // Find the top offset of the SVG element
-    const svgTopOffset = svgRect.top + window.scrollY;
-
-    // Get the exact cursor position in page coordinates
-    let cursorPagePosition: number;
-
+    // Cursor position on screen (client coordinates)
+    let cursorClientY = svgElement.getBoundingClientRect().top + cursorMiddle;
     try {
-      // Convert SVG coordinates to page coordinates
-      const pt = svgElement.createSVGPoint();
-      pt.x = 0;  // x position doesn't matter for vertical scrolling
-      pt.y = cursorMiddle;
-
-      // Get SVG's transformation matrix and apply it to our point
       const svgCTM = svgElement.getScreenCTM();
       if (svgCTM) {
-        const transformedPt = pt.matrixTransform(svgCTM);
-        cursorPagePosition = transformedPt.y + window.scrollY;
-      } else {
-        // Fallback if getScreenCTM is not available
-        cursorPagePosition = svgTopOffset + cursorMiddle;
+        const pt = svgElement.createSVGPoint();
+        pt.y = cursorMiddle;
+        cursorClientY = pt.matrixTransform(svgCTM).y;
       }
-    } catch (e) {
-      // Fallback if any error occurs with SVG transformations
-      cursorPagePosition = svgTopOffset + cursorMiddle;
+    } catch {
+      // Keep the fallback above
     }
 
-    // Calculate target scroll position to center cursor in viewport
-    const targetScrollY = cursorPagePosition - (window.innerHeight / 2);
-
-    // Perform the scroll if adjustment is significant
-    if (Math.abs(targetScrollY - window.scrollY) > 20) {
-      // Custom smooth scroll animation with 200ms duration
-      this.smoothScrollTo(targetScrollY, 200);
+    // Centre the cursor in whatever scrolls the score: the editor's preview pane,
+    // or the window on the view page
+    const container = scrollParent(svgElement);
+    if (container) {
+      const rect = container.getBoundingClientRect();
+      const target = container.scrollTop + (cursorClientY - rect.top) - container.clientHeight / 2;
+      if (Math.abs(target - container.scrollTop) > 20) {
+        this.smoothScroll(() => container.scrollTop, (y) => (container.scrollTop = y), target, 200);
+      }
+      return;
+    }
+    const target = cursorClientY + window.scrollY - window.innerHeight / 2;
+    if (Math.abs(target - window.scrollY) > 20) {
+      this.smoothScroll(() => window.scrollY, (y) => window.scrollTo(0, y), target, 200);
     }
   }
 
-  smoothScrollTo(targetY: number, duration: number) {
-    const startY = window.scrollY;
+  smoothScroll(get: () => number, set: (y: number) => void, targetY: number, duration: number) {
+    const startY = get();
     const difference = targetY - startY;
     const startTime = performance.now();
 
@@ -229,10 +185,7 @@ class CursorController {
     function step(currentTime: number) {
       const elapsed = currentTime - startTime;
       const progress = Math.min(elapsed / duration, 1);
-      const easeProgress = easeInOutQuad(progress);
-
-      window.scrollTo(0, startY + difference * easeProgress);
-
+      set(startY + difference * easeInOutQuad(progress));
       if (elapsed < duration) {
         window.requestAnimationFrame(step);
       }
@@ -252,7 +205,7 @@ class CursorController {
   }
 }
 
-export function MusicPlayer({ contents, title }: MusicPlayerProps) {
+export function MusicPlayer({ contents, title, disableSticky = false }: MusicPlayerProps) {
   const { isLoaded, ABCJS } = useABCJS();
   const containerRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLDivElement>(null);
@@ -269,7 +222,10 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
   const [voices, setVoices] = useState<Voice[]>([]);
   const [currentAbcString, setCurrentAbcString] = useState("");
   // null = use the instruments written in the score
-  const [instrument, setInstrument] = useState<number | null>(null);
+  const [instrument, setInstrument] = useState<number | null>(loadInstrument);
+  const instrumentRef = useRef<number | null>(instrument);
+  // Score tempo of the last render, to notice an edited Q: line
+  const baseBpmRef = useRef<number | null>(null);
   // Latest voice list for async audio setup (state may lag behind)
   const voicesRef = useRef<Voice[]>([]);
   // Fragment selection (drag over the score while stopped) and its loop playback
@@ -281,94 +237,11 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
   // True while the mouse drags a selection, so the note click handler stays quiet
   const draggingRef = useRef(false);
 
-  // Parse voice definitions from ABC string
-  const parseVoiceDefinitions = (abcString: string): Voice[] => {
-    const voiceList: Voice[] = [];
-    const lines = abcString.split('\n');
-    const voiceIds: string[] = [];
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      const voiceId = line.match(/^V:\s*(\S+)/)?.[1];
-      if (voiceId && !voiceIds.includes(voiceId)) voiceIds.push(voiceId);
-      if (voiceId && line.includes('nm="')) {
-        // Extract voice name from nm="Voice Name"
-        const nameMatch = line.match(/nm="([^"]+)"/);
-        const voiceName = nameMatch ? nameMatch[1] : `Voice ${voiceList.length + 1}`;
-
-        // Check for MIDI program in the next line
-        const nextLine = i + 1 < lines.length ? lines[i + 1].trim() : '';
-
-        if (nextLine.startsWith('%%MIDI program')) {
-          const midiProgram = parseInt(nextLine.split('%%MIDI program')[1].trim(), 10);
-
-          voiceList.push({
-            lineIndex: i,
-            trackIndex: voiceIds.indexOf(voiceId),
-            midiLineIndex: i + 1,
-            name: voiceName,
-            program: midiProgram,
-            originalProgram: midiProgram,
-            enabled: true
-          });
-        }
-      }
-    }
-
-    return voiceList;
-  };
-
-  // Update ABC string with the chosen instrument (muting is done with abcjs voicesOff, not here)
-  const updateVoiceMidiPrograms = (abcString: string, voiceList: Voice[], instrumentProgram: number | null): string => {
-    const lines = abcString.split('\n');
-
-    voiceList.forEach(voice => {
-      if (voice.midiLineIndex < lines.length) {
-        const programValue = instrumentProgram ?? voice.originalProgram;
-        lines[voice.midiLineIndex] = `%%MIDI program ${programValue}`;
-      }
-    });
-
-    return lines.join('\n');
-  };
-
-  // Parse voices when contents change
-  useEffect(() => {
-    const abcString = contents.allVoices || "";
-    const parsedVoices = parseVoiceDefinitions(abcString);
-    const savedInstrument = loadInstrument();
-    setInstrument(savedInstrument);
-    setVoices(parsedVoices);
-    voicesRef.current = parsedVoices;
-    setCurrentAbcString(updateVoiceMidiPrograms(abcString, parsedVoices, savedInstrument));
-  }, [contents]);
-
-  // abcjs plays these tracks at volume 0
-  const audioParams = (voiceList: Voice[]) => ({
-    voicesOff: voiceList.filter((v) => !v.enabled).map((v) => v.trackIndex),
-    chordsOff: false,
-  });
-
+  const abcText = contents.allVoices || "";
   const enqueue = (task: () => Promise<void>) => {
     queueRef.current = queueRef.current
       .then(task)
       .catch((error) => console.error("Music player error:", error));
-  };
-
-  // Rebuild the audio of a loaded tune and carry on from the same spot.
-  // Pauses first if playing, applies the change, then resumes where it stopped.
-  const reloadPreservingPosition = async (ctrl: any, applyChange: () => void) => {
-    const wasPlaying = ctrl.isStarted;
-    const position = ctrl.percent || 0;
-    ctrl.pause();
-    ctrl.destroy();
-    ctrl.isStarted = false;
-    ctrl.isLoaded = false;
-    applyChange();
-    await ctrl.go();
-    ctrl.setProgress(position, ctrl.midiBuffer.duration * 1000);
-    if (wasPlaying) await ctrl.play();
-    ctrl.seek(position);
   };
 
   // Move the player to a time given at score tempo (the player runs at warp %).
@@ -431,10 +304,12 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
 
       if (!ABCJS.synth.supportsAudio()) return;
 
-      // Tempo as written in Q: (e.g. 1/8=150 shows 150), so it matches the score
-      const scoreBpm = Math.round(visObj.metaText?.tempo?.bpm || visObj.getBpm());
+      const { scoreBpm, step } = scoreTempo(visObj);
+      // The score's own tempo was edited: start again from 100%
+      const tempoEdited = baseBpmRef.current !== null && baseBpmRef.current !== scoreBpm;
+      baseBpmRef.current = scoreBpm;
       setBaseBpm(scoreBpm);
-      setTempoStep(tempoStepFor(visObj.getBpm() / scoreBpm));
+      setTempoStep(step);
       const shownBpm = (ctrl: any) => Math.round((ctrl.warp / 100) * scoreBpm);
 
       let ctrl = synthControlRef.current;
@@ -456,9 +331,11 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
         return;
       }
 
-      // Instrument change: same notes, new MIDI programs
+      // Instrument change or edited text: rebuild the audio, keep the position
       await reloadPreservingPosition(ctrl, () => {
         ctrl.visualObj = visObj;
+        ctrl.options = audioParams(voicesRef.current);
+        if (tempoEdited) ctrl.warp = 100;
       });
       setBpm(shownBpm(ctrl));
     });
@@ -555,6 +432,20 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
       });
     }
   };
+
+  // Parse voices when the tune text changes (editor: on every edit). Muted voices
+  // stay muted; a selected fragment no longer matches the new layout, so it goes.
+  useEffect(() => {
+    const previous = voicesRef.current;
+    const parsedVoices = parseVoiceDefinitions(abcText).map((v) => ({
+      ...v,
+      enabled: previous.find((p) => p.name === v.name)?.enabled ?? true,
+    }));
+    setVoices(parsedVoices);
+    voicesRef.current = parsedVoices;
+    clearSelection(false);
+    setCurrentAbcString(applyInstrument(abcText, parsedVoices, instrumentRef.current));
+  }, [abcText]);
 
   // Drag over the score (only while stopped) to select a fragment
   const handleScoreMouseDown = (e: React.MouseEvent) => {
@@ -667,8 +558,7 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
   // Tempo: the number updates at once, the audio is rebuilt once the slider settles
   const handleTempoChange = (newBpm: number) => {
     if (!baseBpm) return;
-    const snapped = Math.round(newBpm / tempoStep) * tempoStep;
-    const clamped = Math.min(maxBpm(baseBpm, tempoStep), Math.max(minBpm(baseBpm, tempoStep), snapped));
+    const clamped = clampBpm(newBpm, baseBpm, tempoStep);
     setBpm(clamped);
     if (tempoTimerRef.current) clearTimeout(tempoTimerRef.current);
     tempoTimerRef.current = setTimeout(() => {
@@ -701,13 +591,11 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
 
   const handleInstrumentChange = (value: string) => {
     const program = value === "" ? null : Number(value);
+    instrumentRef.current = program;
     setInstrument(program);
     saveInstrument(program);
-    setCurrentAbcString(updateVoiceMidiPrograms(contents.allVoices || "", voices, program));
+    setCurrentAbcString(applyInstrument(abcText, voicesRef.current, program));
   };
-
-  // −/+ move about 2 BPM, in whole slider steps
-  const buttonStep = tempoStep * Math.max(1, Math.round(2 / tempoStep));
 
   if (!isLoaded) {
     return <div className="p-4 text-muted-foreground">Loading music notation library...</div>;
@@ -715,88 +603,24 @@ export function MusicPlayer({ contents, title }: MusicPlayerProps) {
 
   return (
     <div className="space-y-4">
-      <div className="border-b pb-4">
-        <h1 className="text-3xl font-bold">{title}</h1>
-      </div>
+      {title !== undefined && (
+        <div className="border-b pb-4">
+          <h1 className="text-3xl font-bold">{title}</h1>
+        </div>
+      )}
 
-      <div className="sticky top-0 z-10 bg-background space-y-3 border-b pb-4 pt-2">
+      <div className={`${disableSticky ? "" : "sticky top-0 z-10"} bg-background space-y-3 border-b pb-4 pt-2`}>
         <div id="audio-controls" ref={audioRef} />
 
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-2 border-t">
-        {voices.length > 0 && (
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-sm">
-              <span>Instrument</span>
-              <select
-                value={instrument ?? ""}
-                onChange={(e) => handleInstrumentChange(e.target.value)}
-                className="h-8 rounded-md border border-input bg-background px-2 text-sm cursor-pointer"
-              >
-                <option value="">As in score</option>
-                {INSTRUMENTS.map((i) => (
-                  <option key={i.program} value={i.program}>
-                    {i.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {voices.map((voice, idx) => (
-              <label key={idx} className="flex items-center gap-2 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={voice.enabled}
-                  onChange={() => handleVoiceToggle(idx)}
-                  className="w-4 h-4 cursor-pointer"
-                />
-                <span>{voice.name}</span>
-              </label>
-            ))}
-          </div>
-        )}
-
+        <VoiceControls
+          voices={voices}
+          instrument={instrument}
+          onInstrumentChange={handleInstrumentChange}
+          onVoiceToggle={handleVoiceToggle}
+        />
         {baseBpm !== null && bpm !== null && (
-          <div className="flex items-center gap-2 text-sm ml-auto">
-            <span>Tempo</span>
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-8 w-8"
-              onClick={() => handleTempoChange(bpm - buttonStep)}
-              aria-label="Slower"
-            >
-              −
-            </Button>
-            <input
-              type="range"
-              min={minBpm(baseBpm, tempoStep)}
-              max={maxBpm(baseBpm, tempoStep)}
-              step={tempoStep}
-              value={bpm}
-              onChange={(e) => handleTempoChange(Number(e.target.value))}
-              className="w-40 sm:w-56 cursor-pointer accent-primary"
-              aria-label="Tempo"
-            />
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-8 w-8"
-              onClick={() => handleTempoChange(bpm + buttonStep)}
-              aria-label="Faster"
-            >
-              +
-            </Button>
-            <span className="w-16 tabular-nums">{bpm} BPM</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8"
-              disabled={bpm === baseBpm}
-              onClick={() => handleTempoChange(baseBpm)}
-              title={`Score tempo: ${baseBpm} BPM`}
-            >
-              Reset
-            </Button>
-          </div>
+          <TempoControls baseBpm={baseBpm} bpm={bpm} step={tempoStep} onChange={handleTempoChange} className="ml-auto" sliderClassName="w-40 sm:w-56" />
         )}
         </div>
       </div>
