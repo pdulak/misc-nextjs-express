@@ -3,6 +3,9 @@
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRequireAuth } from "@/hooks/use-require-auth";
+import { useOwnerFilter } from "@/hooks/use-owner-filter";
+import { OwnerFilter } from "@/components/owner-filter";
+import { AREAS } from "@/lib/permissions";
 import { api } from "@/lib/api";
 import type { BloodPressureRecord } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -96,16 +99,18 @@ function PressureDot({ cx, cy, payload }: CustomDotProps) {
 }
 
 export default function BloodPressurePage() {
-  const { user, loading } = useRequireAuth();
+  const { user, loading } = useRequireAuth(AREAS.BLOOD_PRESSURE);
+  const ownerFilter = useOwnerFilter(user);
+  const { owner, ownerQuery, showAuthors, targetUserId } = ownerFilter;
   const [records, setRecords] = useState<BloodPressureRecord[]>([]);
   const [days, setDays] = useState(30);
   const [view, setView] = useState<"table" | "charts">("table");
   const [fetching, setFetching] = useState(true);
 
-  const fetchRecords = useCallback(async (filterDays: number) => {
+  const fetchRecords = useCallback(async (filterDays: number, query: string) => {
     setFetching(true);
     try {
-      const data = await api.get(`/blood-pressure?days=${filterDays}`);
+      const data = await api.get(`/blood-pressure?days=${filterDays}${query ? `&${query}` : ""}`);
       setRecords(data);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to fetch records");
@@ -115,8 +120,12 @@ export default function BloodPressurePage() {
   }, []);
 
   useEffect(() => {
-    if (user) fetchRecords(days);
-  }, [user, days, fetchRecords]);
+    if (user && owner !== null) fetchRecords(days, ownerQuery);
+  }, [user, days, owner, ownerQuery, fetchRecords]);
+
+  // Charts mix people's readings when everyone is shown
+  const chartsAvailable = !showAuthors;
+  const activeView = chartsAvailable ? view : "table";
 
   const handleTimeFrame = (d: number) => {
     setDays(d);
@@ -136,9 +145,21 @@ export default function BloodPressurePage() {
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Blood Pressure</h1>
-        <Button asChild>
-          <Link href="/blood-pressure/add">Add</Link>
-        </Button>
+        <div className="flex items-center gap-2">
+          {ownerFilter.admin && owner !== null && (
+            <OwnerFilter
+              value={owner}
+              onChange={ownerFilter.setOwner}
+              users={ownerFilter.users}
+              currentUserId={user.id}
+            />
+          )}
+          <Button asChild>
+            <Link href={targetUserId ? `/blood-pressure/add?userId=${targetUserId}` : "/blood-pressure/add"}>
+              Add
+            </Link>
+          </Button>
+        </div>
       </div>
 
       <div className="flex gap-2 flex-wrap">
@@ -154,16 +175,18 @@ export default function BloodPressurePage() {
         ))}
         <div className="ml-auto flex gap-2">
           <Button
-            variant={view === "table" ? "default" : "outline"}
+            variant={activeView === "table" ? "default" : "outline"}
             size="sm"
             onClick={() => setView("table")}
           >
             Table
           </Button>
           <Button
-            variant={view === "charts" ? "default" : "outline"}
+            variant={activeView === "charts" ? "default" : "outline"}
             size="sm"
             onClick={() => setView("charts")}
+            disabled={!chartsAvailable}
+            title={chartsAvailable ? undefined : "Select a single user to see charts"}
           >
             Charts
           </Button>
@@ -172,11 +195,12 @@ export default function BloodPressurePage() {
 
       {fetching ? (
         <p className="text-muted-foreground">Loading...</p>
-      ) : view === "table" ? (
+      ) : activeView === "table" ? (
         <div className="rounded-md border overflow-auto">
           <Table>
             <TableHeader>
               <TableRow>
+                {showAuthors && <TableHead>User</TableHead>}
                 <TableHead>Date/Time</TableHead>
                 <TableHead>Systolic</TableHead>
                 <TableHead>Diastolic</TableHead>
@@ -188,7 +212,7 @@ export default function BloodPressurePage() {
             <TableBody>
               {records.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center text-muted-foreground">
+                  <TableCell colSpan={showAuthors ? 7 : 6} className="text-center text-muted-foreground">
                     No records found
                   </TableCell>
                 </TableRow>
@@ -197,6 +221,7 @@ export default function BloodPressurePage() {
                   const zoneClass = getPressureZoneClass(r.systolic, r.diastolic);
                   return (
                     <TableRow key={r.id}>
+                      {showAuthors && <TableCell>{r.author}</TableCell>}
                       <TableCell>{formatDateTime(r.dateTime)}</TableCell>
                       <TableCell className={zoneClass}>{r.systolic}</TableCell>
                       <TableCell className={zoneClass}>{r.diastolic}</TableCell>

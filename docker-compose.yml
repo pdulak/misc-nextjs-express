@@ -15,7 +15,6 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_CALLBACK_URL: ${GOOGLE_CALLBACK_URL:-http://localhost:3001/auth/google/callback}
-      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       SMTP_HOST: ${SMTP_HOST:-localhost}
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_USER: ${SMTP_USER:-}
@@ -29,7 +28,8 @@ services:
     volumes:
       - ./database:/app/database
     ports:
-      - "${PORT:-3001}:${PORT:-3001}"
+      # Localhost only: traffic must go through Caddy/Cloudflare (keeps Cf-Connecting-Ip trustworthy)
+      - "127.0.0.1:${PORT:-3001}:${PORT:-3001}"
     restart: unless-stopped
 
   frontend:
@@ -43,7 +43,7 @@ services:
       NODE_ENV: production
       PORT: ${FRONTEND_PORT:-3000}
     ports:
-      - "${FRONTEND_PORT:-3000}:${FRONTEND_PORT:-3000}"
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:${FRONTEND_PORT:-3000}"
     depends_on:
       - backend
     restart: unless-stopped

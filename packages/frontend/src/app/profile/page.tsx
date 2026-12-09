@@ -20,7 +20,7 @@ export default function ProfilePage() {
   const { refreshUser } = useAuth();
 
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [adminContacts, setAdminContacts] = useState<string[]>([]);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -30,7 +30,7 @@ export default function ProfilePage() {
   useEffect(() => {
     if (user) {
       setName(user.name || "");
-      setEmail(user.email || "");
+      api.get("/auth/admin-contacts").then(setAdminContacts).catch(() => {});
     }
   }, [user]);
 
@@ -38,7 +38,7 @@ export default function ProfilePage() {
     e.preventDefault();
     setSaving(true);
     try {
-      await api.put("/auth/profile", { name, email });
+      await api.put("/auth/profile", { name });
       await refreshUser();
       toast.success("Profile updated");
     } catch (err) {
@@ -94,13 +94,21 @@ export default function ProfilePage() {
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
+              {/* Email is the login identity (also for Google), so only admins change it */}
+              <Input id="email" type="email" value={user?.email || ""} readOnly disabled />
+              {adminContacts.length > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  If you want to change your email, contact:{" "}
+                  {adminContacts.map((contact, i) => (
+                    <span key={contact}>
+                      {i > 0 && ", "}
+                      <a href={`mailto:${contact}`} className="underline">
+                        {contact}
+                      </a>
+                    </span>
+                  ))}
+                </p>
+              )}
             </div>
             <Button type="submit" disabled={saving}>
               {saving ? "Saving..." : "Save"}

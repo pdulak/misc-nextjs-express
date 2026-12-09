@@ -70,7 +70,6 @@ See `.env.example` for the full list. Key variables:
 | `WEBSITE_URL` | Frontend URL - used for CORS and OAuth redirects | `http://localhost:3000` |
 | `API_URL` | Backend URL - used by the frontend | `http://localhost:3001` |
 | `DB_PATH` | SQLite file path | `<root>/database/database.sqlite` |
-| `COOKIE_DOMAIN` | Session cookie domain | - |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth2 credentials | - |
 | `GOOGLE_CALLBACK_URL` | OAuth2 callback URL | `http://localhost:3001/auth/google/callback` |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | SMTP settings | `localhost:1025` |

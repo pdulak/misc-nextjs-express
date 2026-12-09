@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRequireAuth } from "@/hooks/use-require-auth";
+import { targetUserIdFromUrl } from "@/hooks/use-owner-filter";
+import { AREAS } from "@/lib/permissions";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,7 +24,7 @@ function getLocalDateTimeString() {
 }
 
 export default function AddBloodPressurePage() {
-  const { user, loading } = useRequireAuth();
+  const { user, loading } = useRequireAuth(AREAS.BLOOD_PRESSURE);
   const router = useRouter();
 
   const [dateTime, setDateTime] = useState(getLocalDateTimeString);
@@ -35,6 +37,7 @@ export default function AddBloodPressurePage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    const targetUserId = targetUserIdFromUrl();
     try {
       await api.post("/blood-pressure", {
         dateTime,
@@ -42,9 +45,11 @@ export default function AddBloodPressurePage() {
         diastolic: Number(diastolic),
         pulse: Number(pulse),
         weight: Number(weight),
+        // Admin adding to another user's list (ignored by the backend for non-admins)
+        userId: targetUserId,
       });
       toast.success("Record added");
-      router.push("/blood-pressure");
+      router.push(targetUserId ? `/blood-pressure?userId=${targetUserId}` : "/blood-pressure");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to add record");
     } finally {

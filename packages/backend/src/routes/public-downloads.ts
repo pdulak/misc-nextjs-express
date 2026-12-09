@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { B2File, B2FileDownload } from "../models";
 import { getClientIp } from "../lib/client-ip";
+import { currentUserId } from "../lib/permissions";
 
 const router: Router = Router();
 
@@ -11,7 +12,11 @@ router.get("/:slug", async (req, res) => {
       return res.status(404).json({ message: "File not found" });
     }
 
-    await B2FileDownload.create({ b2FileId: file.id, ipAddress: getClientIp(req) });
+    await B2FileDownload.create({
+      b2FileId: file.id,
+      ipAddress: getClientIp(req),
+      userId: req.user ? currentUserId(req) : null,
+    });
 
     res.redirect(file.publicUrl);
   } catch {

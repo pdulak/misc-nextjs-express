@@ -9,6 +9,8 @@ import sequelize from "../config/database";
 
 class BloodPressure extends Model<InferAttributes<BloodPressure>, InferCreationAttributes<BloodPressure>> {
   declare id: CreationOptional<number>;
+  /** Owner (author) */
+  declare userId: number;
   declare dateTime: Date;
   declare systolic: number;
   declare diastolic: number;
@@ -25,6 +27,10 @@ BloodPressure.init(
       autoIncrement: true,
       primaryKey: true,
     },
+    userId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+    },
     dateTime: DataTypes.DATE,
     systolic: DataTypes.INTEGER,
     diastolic: DataTypes.INTEGER,
@@ -36,6 +42,7 @@ BloodPressure.init(
   {
     sequelize,
     modelName: "BloodPressure",
+    indexes: [{ name: "bloodpressures_user_id", fields: ["userId"] }],
   }
 );
 

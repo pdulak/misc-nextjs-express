@@ -16,7 +16,12 @@ export function useRequireAuth(requiredPermission?: string) {
       return;
     }
 
-    if (requiredPermission && !user.permissions.includes(requiredPermission)) {
+    // Admin passes every check (matches backend area access)
+    if (
+      requiredPermission &&
+      !user.permissions.includes(requiredPermission) &&
+      !user.permissions.includes("admin")
+    ) {
       router.replace("/");
     }
   }, [user, loading, requiredPermission, router]);

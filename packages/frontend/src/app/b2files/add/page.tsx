@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useRequireAuth } from "@/hooks/use-require-auth";
+import { AREAS } from "@/lib/permissions";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -16,7 +17,7 @@ import {
 import { toast } from "sonner";
 
 export default function AddB2FilePage() {
-  const { user, loading } = useRequireAuth();
+  const { user, loading } = useRequireAuth(AREAS.FILES);
   const router = useRouter();
 
   const [file, setFile] = useState<File | null>(null);

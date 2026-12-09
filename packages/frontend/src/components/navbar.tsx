@@ -10,6 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ChevronDown } from "lucide-react";
+import { AREAS, canAccess } from "@/lib/permissions";
 
 export function Navbar() {
   const { user, loading, logout } = useAuth();
@@ -52,12 +53,16 @@ export function Navbar() {
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
-                <Button variant="ghost" size="sm" asChild>
-                  <Link href="/blood-pressure">Blood Pressure</Link>
-                </Button>
-                <Button variant="ghost" size="sm" asChild>
-                  <Link href="/b2files">B2 Files</Link>
-                </Button>
+                {canAccess(user, AREAS.BLOOD_PRESSURE) && (
+                  <Button variant="ghost" size="sm" asChild>
+                    <Link href="/blood-pressure">Blood Pressure</Link>
+                  </Button>
+                )}
+                {canAccess(user, AREAS.FILES) && (
+                  <Button variant="ghost" size="sm" asChild>
+                    <Link href="/b2files">B2 Files</Link>
+                  </Button>
+                )}
                 <Button variant="ghost" size="sm" asChild>
                   <Link href="/profile">Profile</Link>
                 </Button>

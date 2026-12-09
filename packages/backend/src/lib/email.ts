@@ -27,6 +27,6 @@ export async function sendPasswordResetEmail(email: string, token: string) {
     from,
     to: email,
     subject: "Reset your password",
-    html: `<p>Click the link below to reset your password:</p><p><a href="${url}">${url}</a></p>`,
+    html: `<p>Click the link below to reset your password. The link is valid for 5 minutes.</p><p><a href="${url}">${url}</a></p>`,
   });
 }

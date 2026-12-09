@@ -101,7 +101,6 @@ WEBSITE_URL=https://misc2026.dulare.com
 API_URL=https://misc2026-be.dulare.com
 GOOGLE_CALLBACK_URL=https://misc2026-be.dulare.com/auth/google/callback
 
-COOKIE_DOMAIN=.dulare.com
 SESSION_SECRET=<generate with: openssl rand -hex 32>
 
 SMTP_HOST=your-smtp-host

@@ -1,5 +1,5 @@
 import { Strategy as GoogleStrategy } from "passport-google-oauth20";
-import { User } from "../models";
+import { findUserByEmail } from "../lib/email-address";
 
 export function createGoogleStrategy() {
   const clientID = process.env.GOOGLE_CLIENT_ID;
@@ -12,21 +12,22 @@ export function createGoogleStrategy() {
   }
 
   return new GoogleStrategy(
-    { clientID, clientSecret, callbackURL },
+    // state: true stores an anti-CSRF nonce in the session (blocks login CSRF via crafted callback links)
+    { clientID, clientSecret, callbackURL, state: true },
     async (_accessToken, _refreshToken, profile, done) => {
       try {
         const email = profile.emails?.[0]?.value;
-        if (!email || profile._json.email_verified === false) {
-          return done(null, false, { message: "No verified email from Google" });
+        if (!email || profile._json.email_verified !== true) {
+          return done(null, false, { message: "No verified email from Google", email });
         }
 
         // Google login is only for existing accounts - never create users here
-        const user = await User.findOne({ where: { email } });
+        const user = await findUserByEmail(email);
         if (!user) {
-          return done(null, false, { message: "No account exists for this Google email" });
+          return done(null, false, { message: "No account exists for this Google email", email });
         }
         if (!user.is_active) {
-          return done(null, false, { message: "Account is not activated" });
+          return done(null, false, { message: "Account is not activated", email, userId: user.id });
         }
 
         return done(null, user);

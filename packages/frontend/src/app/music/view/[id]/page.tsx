@@ -57,9 +57,11 @@ export default function ViewMusicPage() {
             <Button variant="outline" onClick={() => router.push("/")}>
               Back to List
             </Button>
-            <Link href={`/music/edit/${sheet.uuid}`}>
-              <Button>Edit</Button>
-            </Link>
+            {sheet.canEdit && (
+              <Link href={`/music/edit/${sheet.uuid}`}>
+                <Button>Edit</Button>
+              </Link>
+            )}
           </>
         )}
       </div>

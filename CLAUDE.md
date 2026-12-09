@@ -39,18 +39,23 @@ Frontend uses a fetch wrapper (`src/lib/api.ts`) that always sends `credentials:
 - **AuthContext** (`src/context/auth-context.tsx`) wraps the app, provides `useAuth()` hook with `user`, `loading`, `login()`, `logout()`, `refreshUser()`
 - Route protection via `useRequireAuth(permission?)` hook — redirects to `/login` or `/` based on auth/permission state
 - Backend uses Passport with local (email/password + bcrypt) and Google OAuth2 strategies
-- Sessions stored via express-session (24h cookie)
+- Sessions stored via express-session (24h cookie named `misc.sid`, host-only on the API host — no Domain attribute, so other *.dulare.com sites never receive it). The session stores `{id, v}`; `deserializeUser` rejects inactive users and a `v` different from `User.session_version`. Bump `session_version` to log a user out everywhere (done on password reset and admin-set password)
+- Password reset links expire after 5 minutes (`reset_expires_at`), are single-use, and an unparsable expiry counts as expired
 
 ### Data models (Sequelize)
 
 - **User** — email, bcrypt password (optional for OAuth), is_active, activation_hash, reset_hash
-- **Permission** / **UserPermission** — many-to-many permission system; checked via `hasPermission(code)` middleware
+- **Permission** / **UserPermission** — many-to-many permission system. Codes in `src/lib/permissions.ts`: `admin`, `user` (marker on every account; login is gated only by `is_active`), and areas `files`, `blood_pressure`, `music`. `hasPermission(code)` = exact (admin pages); `hasAreaAccess(area)` = area or admin.
+- **Ownership** — `B2Files`, `BloodPressures`, `Music` have `userId` (author). Use `src/lib/ownership.ts`: `listScope(req)` (own records; admin may pass `?userId=<id>|all`), `ownerForCreate(req)` (admin may create for another user), `canManage(req, record)` (owner or admin; answer 404 otherwise). Never trust a `userId` from the client without these helpers.
 - **FeatureFlag** — single-row table toggling `registrationActive` and `forgotPasswordActive`
 
 Associations defined in `packages/backend/src/models/index.ts`. On startup the backend first runs pending migrations from `packages/backend/migrations/` (own runner in `src/lib/migrate.ts`, tracked in `SequelizeMeta`, sequelize-cli compatible), then `sequelize.sync()` creates any missing tables. `sync()` never alters existing tables, so schema changes to existing tables need a migration (make it idempotent and skip when the table doesn't exist yet - fresh DBs get it from `sync()`).
 
 - **Music** sheets are addressed in URLs by `uuid` (random 16-char alphanumeric), not `id`. Legacy numeric IDs ≤ 32 still resolve on `GET /music/:key` and the frontend redirects to the uuid URL; higher IDs return 404.
 - **MusicView** — one row per music view-page display (`POST /music/:uuid/view` from the view page); `source` is `app` or `caddy` (imported from proxy logs). Bot user agents (`src/lib/bot.ts`) are not recorded. The list endpoint returns `views30` / `viewsTotal` per sheet.
+- **LoginLog** — every login attempt (password and Google, success or failure, reason, IP, user agent) via `logLoginAttempt()` in `src/lib/login-log.ts`. No UI.
+- Log tables (`MusicViews`, `B2FileDownloads`, `LoginLogs`) have no FK constraints on purpose: logs survive deletion of the sheet / file / user. Associations use `constraints: false`.
+- **MusicHistory** — snapshot of a sheet's previous version written in the same transaction before each update and on delete (`action` = `update`/`delete`, `changedByUserId`). No FK to Music so deleted sheets can be restored with the same id/uuid by SQL. No UI.
 - Client IPs come from `getClientIp()` (`src/lib/client-ip.ts`): `Cf-Connecting-Ip`, falling back to the socket address. Don't use `X-Forwarded-For`/`req.ip` — behind Cloudflare → Caddy they only hold Cloudflare/Docker addresses.
 
 ### Frontend patterns
@@ -58,7 +63,9 @@ Associations defined in `packages/backend/src/models/index.ts`. On startup the b
 - All interactive pages are `"use client"` components
 - `@/*` path alias maps to `./src/*`
 - shadcn/ui components live in `src/components/ui/`, configured via `components.json`
-- Admin pages (`/admin/*`) require `"admin"` permission
+- Admin pages (`/admin/*`) require `"admin"` permission; area pages call `useRequireAuth(AREAS.X)` (admin passes). Nav/UI checks use `canAccess()` from `src/lib/permissions.ts` — they are cosmetic, the backend enforces access
+- Admin owner dropdown on list pages: `useOwnerFilter()` + `<OwnerFilter>` (synced to `?userId=`)
+- Emails are stored lowercase and matched case-insensitively (`src/lib/email-address.ts` in backend); users cannot change their own email (Google login matches by email)
 - `next.config.ts` exposes `API_URL` to client code via Next.js `env` config
 
 ### Backend patterns

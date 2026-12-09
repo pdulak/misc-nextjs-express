@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { useRequireAuth } from "@/hooks/use-require-auth";
+import { AREAS } from "@/lib/permissions";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,7 +23,7 @@ function toLocalDateTimeString(dateTimeStr: string) {
 }
 
 export default function EditBloodPressurePage() {
-  const { user, loading } = useRequireAuth();
+  const { user, loading } = useRequireAuth(AREAS.BLOOD_PRESSURE);
   const router = useRouter();
   const params = useParams();
   const id = params.id as string;
@@ -35,6 +36,8 @@ export default function EditBloodPressurePage() {
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [fetching, setFetching] = useState(true);
+  // Back to the list this record belongs to (admin may be editing someone else's)
+  const [listUrl, setListUrl] = useState("/blood-pressure");
 
   useEffect(() => {
     if (!user) return;
@@ -46,6 +49,7 @@ export default function EditBloodPressurePage() {
         setDiastolic(String(record.diastolic));
         setPulse(String(record.pulse));
         setWeight(String(record.weight));
+        if (user && record.userId !== user.id) setListUrl(`/blood-pressure?userId=${record.userId}`);
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Failed to load record");
       } finally {
@@ -66,7 +70,7 @@ export default function EditBloodPressurePage() {
         weight: Number(weight),
       });
       toast.success("Record updated");
-      router.push("/blood-pressure");
+      router.push(listUrl);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update record");
     } finally {
@@ -80,7 +84,7 @@ export default function EditBloodPressurePage() {
     try {
       await api.delete(`/blood-pressure/${id}`);
       toast.success("Record deleted");
-      router.push("/blood-pressure");
+      router.push(listUrl);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete record");
     } finally {

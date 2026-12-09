@@ -10,6 +10,8 @@ import { generatePublicId } from "../lib/public-id";
 
 class Music extends Model<InferAttributes<Music>, InferCreationAttributes<Music>> {
   declare id: CreationOptional<number>;
+  /** Owner (author) */
+  declare userId: number;
   declare uuid: CreationOptional<string>;
   declare title: string;
   declare contents: string;
@@ -23,6 +25,10 @@ Music.init(
       type: DataTypes.INTEGER,
       autoIncrement: true,
       primaryKey: true,
+    },
+    userId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
     },
     // Public, non-guessable identifier used in URLs
     uuid: {
@@ -39,6 +45,7 @@ Music.init(
   {
     sequelize,
     modelName: "Music",
+    indexes: [{ name: "music_user_id", fields: ["userId"] }],
   }
 );
 

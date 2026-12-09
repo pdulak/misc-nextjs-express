@@ -1,18 +1,21 @@
 import { Router } from "express";
 import { Op } from "sequelize";
 import { BloodPressure } from "../models";
-import { isAuthenticated } from "../middleware/auth";
+import { hasAreaAccess } from "../middleware/auth";
+import { PERMISSIONS } from "../lib/permissions";
+import { listScope, ownerForCreate, canManage, authorNames } from "../lib/ownership";
 
 const router: Router = Router();
 
-router.use(isAuthenticated);
+router.use(hasAreaAccess(PERMISSIONS.BLOOD_PRESSURE));
 
+// Own records (admin: ?userId=<id>|all)
 router.get("/", async (req, res) => {
   try {
     let days = Number(req.query.days);
     if (isNaN(days)) days = 30;
 
-    const where: Record<string, unknown> = {};
+    const where: Record<string | symbol, unknown> = { ...(await listScope(req)) };
     if (days > 0) {
       const fromDate = new Date();
       fromDate.setDate(fromDate.getDate() - days);
@@ -23,8 +26,9 @@ router.get("/", async (req, res) => {
       where,
       order: [["dateTime", "DESC"]],
     });
+    const authors = await authorNames(records.map((r) => r.userId));
 
-    res.json(records);
+    res.json(records.map((r) => ({ ...r.toJSON(), author: authors.get(r.userId) ?? null })));
   } catch {
     res.status(500).json({ message: "Failed to fetch blood pressure records" });
   }
@@ -32,6 +36,10 @@ router.get("/", async (req, res) => {
 
 router.post("/", async (req, res) => {
   try {
+    const userId = await ownerForCreate(req);
+    if (!userId) {
+      return res.status(400).json({ message: "Unknown owner" });
+    }
     const { dateTime, systolic, diastolic, pulse, weight } = req.body;
     const record = await BloodPressure.create({
       dateTime,
@@ -39,6 +47,7 @@ router.post("/", async (req, res) => {
       diastolic,
       pulse,
       weight,
+      userId,
     });
     res.status(201).json(record);
   } catch {
@@ -46,9 +55,14 @@ router.post("/", async (req, res) => {
   }
 });
 
+async function findManageable(req: Parameters<typeof canManage>[0], id: string) {
+  const record = await BloodPressure.findByPk(id);
+  return record && (await canManage(req, record)) ? record : null;
+}
+
 router.get("/:id", async (req, res) => {
   try {
-    const record = await BloodPressure.findByPk(req.params.id);
+    const record = await findManageable(req, req.params.id);
     if (!record) {
       return res.status(404).json({ message: "Record not found" });
     }
@@ -60,7 +74,7 @@ router.get("/:id", async (req, res) => {
 
 router.put("/:id", async (req, res) => {
   try {
-    const record = await BloodPressure.findByPk(req.params.id);
+    const record = await findManageable(req, req.params.id);
     if (!record) {
       return res.status(404).json({ message: "Record not found" });
     }
@@ -75,7 +89,7 @@ router.put("/:id", async (req, res) => {
 
 router.delete("/:id", async (req, res) => {
   try {
-    const record = await BloodPressure.findByPk(req.params.id);
+    const record = await findManageable(req, req.params.id);
     if (!record) {
       return res.status(404).json({ message: "Record not found" });
     }

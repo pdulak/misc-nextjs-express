@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter, useParams, useSearchParams, notFound } from "next/navigation";
 import { useRequireAuth } from "@/hooks/use-require-auth";
+import { AREAS } from "@/lib/permissions";
 import { useMusicSheet } from "@/hooks/use-music-sheet";
 import { api } from "@/lib/api";
 import type { MusicContents } from "@/lib/types";
@@ -12,7 +13,7 @@ import { MusicForm } from "@/components/music/music-form";
 import { handleMusicError } from "@/lib/music-utils";
 
 export default function EditMusicPage() {
-  useRequireAuth();
+  useRequireAuth(AREAS.MUSIC);
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
@@ -88,7 +89,8 @@ export default function EditMusicPage() {
     }
   };
 
-  if (sheetNotFound) notFound();
+  // Only the owner (or an admin) may edit; others get the same 404 as a missing sheet
+  if (sheetNotFound || (sheet && !sheet.canEdit)) notFound();
 
   if (loading || needsRedirect) {
     return (

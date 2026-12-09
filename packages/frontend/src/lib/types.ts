@@ -27,6 +27,9 @@ export interface FeatureFlags {
 
 export interface BloodPressureRecord {
   id: number;
+  userId: number;
+  /** Owner display name (shown to admins) */
+  author: string | null;
   dateTime: string;
   systolic: number;
   diastolic: number;
@@ -39,6 +42,8 @@ export interface BloodPressureRecord {
 export interface MusicSheet {
   id: number;
   uuid: string;
+  /** Owner or admin - computed by the backend */
+  canEdit?: boolean;
   title: string;
   contents: string;
   createdAt: string;
@@ -46,6 +51,8 @@ export interface MusicSheet {
 }
 
 export interface MusicSheetListItem extends MusicSheet {
+  userId: number;
+  author: string | null;
   views30: number;
   viewsTotal: number;
   /** Views per calendar day for the last 30 days, oldest first */

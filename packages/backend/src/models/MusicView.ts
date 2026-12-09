@@ -10,6 +10,8 @@ import sequelize from "../config/database";
 /** One view of a music sheet page; createdAt is the view time. */
 class MusicView extends Model<InferAttributes<MusicView>, InferCreationAttributes<MusicView>> {
   declare id: CreationOptional<number>;
+  /** Logged-in viewer, null for anonymous */
+  declare userId: CreationOptional<number | null>;
   declare musicId: number;
   declare ipAddress: string;
   // 'app' = recorded by the backend, 'caddy' = imported from proxy access logs
@@ -24,6 +26,10 @@ MusicView.init(
       type: DataTypes.INTEGER,
       autoIncrement: true,
       primaryKey: true,
+    },
+    userId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
     },
     musicId: {
       type: DataTypes.INTEGER,
@@ -41,7 +47,10 @@ MusicView.init(
   {
     sequelize,
     modelName: "MusicView",
-    indexes: [{ name: "music_views_music_id_created_at", fields: ["musicId", "createdAt"] }],
+    indexes: [
+      { name: "musicviews_user_id", fields: ["userId"] },
+      { name: "music_views_music_id_created_at", fields: ["musicId", "createdAt"] },
+    ],
   }
 );
 

@@ -15,37 +15,42 @@ import {
 } from "@/components/ui/table";
 import Link from "next/link";
 import { Sparkline } from "@/components/sparkline";
+import { AREAS, canAccess } from "@/lib/permissions";
+import { useOwnerFilter } from "@/hooks/use-owner-filter";
+import { OwnerFilter } from "@/components/owner-filter";
 
 export default function Home() {
   const { user, loading: authLoading } = useAuth();
+  const musicAccess = canAccess(user, AREAS.MUSIC);
+  const ownerFilter = useOwnerFilter(user);
+  const { owner, ownerQuery, showAuthors, targetUserId } = ownerFilter;
   const [sheets, setSheets] = useState<MusicSheetListItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user) {
+    if (!user || !musicAccess) {
       setSheets([]);
       setLoading(false);
       return;
     }
+    if (owner === null) return;
+    const fetchSheets = async () => {
+      try {
+        setSheets(await api.get(ownerQuery ? `/music?${ownerQuery}` : "/music"));
+      } catch (error) {
+        console.error("Error fetching music sheets:", error);
+      } finally {
+        setLoading(false);
+      }
+    };
     fetchSheets();
-  }, [user, authLoading]);
-
-  const fetchSheets = async () => {
-    try {
-      const data = await api.get("/music");
-      setSheets(data);
-    } catch (error) {
-      console.error("Error fetching music sheets:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [user, authLoading, musicAccess, owner, ownerQuery]);
 
   if (authLoading || loading) {
     return (
       <div className="p-8">
-        <p className="text-muted-foreground">Loading music sheets...</p>
+        <p className="text-muted-foreground">Loading...</p>
       </div>
     );
   }
@@ -54,15 +59,35 @@ export default function Home() {
     return null;
   }
 
+  // Logged-in account without the music area: nothing to list (shared links still work)
+  if (!musicAccess) {
+    return (
+      <div className="p-8 space-y-2">
+        <h1 className="text-3xl font-bold">Welcome{user.name ? `, ${user.name}` : ""}</h1>
+        <p className="text-muted-foreground">
+          You can open links shared with you and manage your profile.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="p-8 space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="flex justify-between items-center gap-2">
         <h1 className="text-3xl font-bold">Music Sheets</h1>
-        {user && (
-          <Link href="/music/add">
+        <div className="flex items-center gap-2">
+          {ownerFilter.admin && owner !== null && (
+            <OwnerFilter
+              value={owner}
+              onChange={ownerFilter.setOwner}
+              users={ownerFilter.users}
+              currentUserId={user.id}
+            />
+          )}
+          <Link href={targetUserId ? `/music/add?userId=${targetUserId}` : "/music/add"}>
             <Button>Add New Sheet</Button>
           </Link>
-        )}
+        </div>
       </div>
 
       {sheets.length === 0 ? (
@@ -71,6 +96,7 @@ export default function Home() {
         <Table>
           <TableHeader>
             <TableRow>
+              {showAuthors && <TableHead>User</TableHead>}
               <TableHead>Title</TableHead>
               <TableHead>Last Updated</TableHead>
               <TableHead className="text-right">Views 30d</TableHead>
@@ -81,6 +107,7 @@ export default function Home() {
           <TableBody>
             {sheets.map((sheet) => (
               <TableRow key={sheet.id}>
+                {showAuthors && <TableCell>{sheet.author}</TableCell>}
                 <TableCell className="font-medium whitespace-normal">{sheet.title}</TableCell>
                 <TableCell>
                   {new Date(sheet.updatedAt).toLocaleDateString()}
@@ -102,13 +129,11 @@ export default function Home() {
                       View
                     </Button>
                   </Link>
-                  {user && (
-                    <Link href={`/music/edit/${sheet.uuid}`}>
-                      <Button variant="outline" size="sm">
-                        Edit
-                      </Button>
-                    </Link>
-                  )}
+                  <Link href={`/music/edit/${sheet.uuid}`}>
+                    <Button variant="outline" size="sm">
+                      Edit
+                    </Button>
+                  </Link>
                 </TableCell>
               </TableRow>
             ))}

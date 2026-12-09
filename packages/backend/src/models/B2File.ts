@@ -9,6 +9,8 @@ import sequelize from "../config/database";
 
 class B2File extends Model<InferAttributes<B2File>, InferCreationAttributes<B2File>> {
   declare id: CreationOptional<number>;
+  /** Owner (author) */
+  declare userId: number;
   declare name: string;
   declare publicUrl: string;
   declare slug: string;
@@ -24,6 +26,10 @@ B2File.init(
       autoIncrement: true,
       primaryKey: true,
     },
+    userId: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+    },
     name: DataTypes.STRING,
     publicUrl: DataTypes.STRING,
     slug: {
@@ -37,6 +43,7 @@ B2File.init(
   {
     sequelize,
     modelName: "B2File",
+    indexes: [{ name: "b2files_user_id", fields: ["userId"] }],
   }
 );
 

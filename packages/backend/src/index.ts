@@ -8,6 +8,7 @@ import session from "express-session";
 import passport from "./passport";
 import sequelize from "./config/database";
 import { runMigrations } from "./lib/migrate";
+import { PERMISSIONS, PERMISSION_NAMES } from "./lib/permissions";
 import authRoutes from "./routes/auth";
 import userRoutes from "./routes/users";
 import featureFlagRoutes from "./routes/feature-flags";
@@ -45,15 +46,25 @@ app.use(
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+const SESSION_SECRET = process.env.SESSION_SECRET || "";
+if (process.env.NODE_ENV === "production" && SESSION_SECRET.length < 32) {
+  // A weak/default secret lets anyone forge session cookies
+  console.error("SESSION_SECRET must be set (32+ characters) in production");
+  process.exit(1);
+}
+
 app.use(
   session({
-    secret: process.env.SESSION_SECRET || "dev-secret-change-me",
+    secret: SESSION_SECRET || "dev-secret-change-me",
+    // Own name (an old connect.sid scoped to .dulare.com may still exist in browsers)
+    name: "misc.sid",
     resave: false,
     saveUninitialized: false,
     cookie: {
       secure: process.env.NODE_ENV === "production",
       sameSite: process.env.NODE_ENV === "production" ? "lax" : "lax",
-      domain: process.env.COOKIE_DOMAIN || undefined, // e.g., .dulare.com
+      // No Domain attribute: host-only cookie for the API host (misc-be...), never sent to
+      // other *.dulare.com sites. The frontend only talks to the API, so it needs nothing more.
       maxAge: 24 * 60 * 60 * 1000, // 24 hours
     },
   })
@@ -103,6 +114,11 @@ async function seedFeatureFlags() {
 }
 
 async function seedPermissions() {
+  // All known permission rows exist (fresh databases)
+  for (const code of Object.values(PERMISSIONS)) {
+    await Permission.findOrCreate({ where: { code }, defaults: { code, name: PERMISSION_NAMES[code] } });
+  }
+
   const userCount = await User.count();
   if (userCount > 0) {
     // make sure that user #1 has Admin permission set

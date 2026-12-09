@@ -1,7 +1,11 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { Op, fn, col } from "sequelize";
-import { Music, MusicView } from "../models";
-import { isAuthenticated } from "../middleware/auth";
+import { Music, MusicView, MusicHistory } from "../models";
+import sequelize from "../config/database";
+import type { Transaction } from "sequelize";
+import { hasAreaAccess } from "../middleware/auth";
+import { PERMISSIONS, currentUserId } from "../lib/permissions";
+import { listScope, ownerForCreate, canManage, authorNames } from "../lib/ownership";
 import { PUBLIC_ID_PATTERN } from "../lib/public-id";
 import { getClientIp } from "../lib/client-ip";
 import { isBot } from "../lib/bot";
@@ -73,20 +77,50 @@ async function dailyViewsByMusic(dayKeys: string[]): Promise<Map<number, number[
   return result;
 }
 
-// List is for logged-in users only; a single sheet stays public (shared by link)
-router.get("/", isAuthenticated, async (req, res) => {
+/** Public shape of a sheet: no owner id; canEdit tells the UI whether to offer editing. */
+async function publicSheet(req: Request, record: Music) {
+  const { userId, ...rest } = record.toJSON();
+  return { ...rest, canEdit: await canManage(req, { userId }) };
+}
+
+/** Archives the current (pre-change) version of a sheet. */
+function snapshot(req: Request, record: Music, action: "update" | "delete", transaction: Transaction) {
+  return MusicHistory.create(
+    {
+      musicId: record.id,
+      uuid: record.uuid,
+      userId: record.userId,
+      title: record.title,
+      contents: record.contents,
+      versionCreatedAt: record.createdAt,
+      versionUpdatedAt: record.updatedAt,
+      action,
+      changedByUserId: currentUserId(req),
+    },
+    { transaction }
+  );
+}
+
+function contentsToString(contents: unknown): string {
+  return typeof contents === "string" ? contents : JSON.stringify(contents);
+}
+
+// List: own sheets (admin: ?userId=<id>|all). Single sheets stay public by uuid link.
+router.get("/", hasAreaAccess(PERMISSIONS.MUSIC), async (req, res) => {
   try {
     const dayKeys = recentDayKeys();
     const [records, totalCounts, dailyCounts] = await Promise.all([
-      Music.findAll({ order: [["title", "ASC"]] }),
+      Music.findAll({ where: await listScope(req), order: [["title", "ASC"]] }),
       countViewsByMusic(),
       dailyViewsByMusic(dayKeys),
     ]);
+    const authors = await authorNames(records.map((r) => r.userId));
     res.json(
       records.map((record) => {
         const viewsDaily = dailyCounts.get(record.id) ?? new Array(dayKeys.length).fill(0);
         return {
           ...record.toJSON(),
+          author: authors.get(record.userId) ?? null,
           viewsTotal: totalCounts.get(record.id) ?? 0,
           views30: viewsDaily.reduce((sum, n) => sum + n, 0),
           viewsDaily,
@@ -104,7 +138,7 @@ router.get("/:key", async (req, res) => {
     if (!record) {
       return res.status(404).json({ message: "Music sheet not found" });
     }
-    res.json(record);
+    res.json(await publicSheet(req, record));
   } catch {
     res.status(500).json({ message: "Failed to fetch music sheet" });
   }
@@ -118,7 +152,11 @@ router.post("/:uuid/view", async (req, res) => {
       return res.status(404).json({ message: "Music sheet not found" });
     }
     if (!isBot(req)) {
-      await MusicView.create({ musicId: record.id, ipAddress: getClientIp(req) });
+      await MusicView.create({
+        musicId: record.id,
+        ipAddress: getClientIp(req),
+        userId: req.user ? currentUserId(req) : null,
+      });
     }
     res.status(204).end();
   } catch {
@@ -126,55 +164,47 @@ router.post("/:uuid/view", async (req, res) => {
   }
 });
 
-// Authenticated routes - POST, PUT, DELETE
-router.post("/", isAuthenticated, async (req, res) => {
+router.post("/", hasAreaAccess(PERMISSIONS.MUSIC), async (req, res) => {
   try {
+    const userId = await ownerForCreate(req);
+    if (!userId) {
+      return res.status(400).json({ message: "Unknown owner" });
+    }
     const { title, contents } = req.body;
-
-    // Ensure contents is stringified JSON
-    const contentsString = typeof contents === 'string'
-      ? contents
-      : JSON.stringify(contents);
-
-    const record = await Music.create({
-      title,
-      contents: contentsString,
-    });
-    res.status(201).json(record);
+    const record = await Music.create({ title, contents: contentsToString(contents), userId });
+    res.status(201).json(await publicSheet(req, record));
   } catch {
     res.status(500).json({ message: "Failed to create music sheet" });
   }
 });
 
-router.put("/:uuid", isAuthenticated, async (req, res) => {
+router.put("/:uuid", hasAreaAccess(PERMISSIONS.MUSIC), async (req, res) => {
   try {
     const record = await findByUuid(req.params.uuid);
-    if (!record) {
+    if (!record || !(await canManage(req, record))) {
       return res.status(404).json({ message: "Music sheet not found" });
     }
-
     const { title, contents } = req.body;
-
-    // Ensure contents is stringified JSON
-    const contentsString = typeof contents === 'string'
-      ? contents
-      : JSON.stringify(contents);
-
-    await record.update({ title, contents: contentsString });
-    res.json(record);
+    await sequelize.transaction(async (transaction) => {
+      await snapshot(req, record, "update", transaction);
+      await record.update({ title, contents: contentsToString(contents) }, { transaction });
+    });
+    res.json(await publicSheet(req, record));
   } catch {
     res.status(500).json({ message: "Failed to update music sheet" });
   }
 });
 
-router.delete("/:uuid", isAuthenticated, async (req, res) => {
+router.delete("/:uuid", hasAreaAccess(PERMISSIONS.MUSIC), async (req, res) => {
   try {
     const record = await findByUuid(req.params.uuid);
-    if (!record) {
+    if (!record || !(await canManage(req, record))) {
       return res.status(404).json({ message: "Music sheet not found" });
     }
-
-    await record.destroy();
+    await sequelize.transaction(async (transaction) => {
+      await snapshot(req, record, "delete", transaction);
+      await record.destroy({ transaction });
+    });
     res.json({ message: "Music sheet deleted" });
   } catch {
     res.status(500).json({ message: "Failed to delete music sheet" });
