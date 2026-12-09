@@ -4,6 +4,7 @@ import { Music, MusicView } from "../models";
 import { isAuthenticated } from "../middleware/auth";
 import { PUBLIC_ID_PATTERN } from "../lib/public-id";
 import { getClientIp } from "../lib/client-ip";
+import { isBot } from "../lib/bot";
 
 const RECENT_VIEWS_DAYS = 30;
 
@@ -76,7 +77,9 @@ router.post("/:uuid/view", async (req, res) => {
     if (!record) {
       return res.status(404).json({ message: "Music sheet not found" });
     }
-    await MusicView.create({ musicId: record.id, ipAddress: getClientIp(req) });
+    if (!isBot(req)) {
+      await MusicView.create({ musicId: record.id, ipAddress: getClientIp(req) });
+    }
     res.status(204).end();
   } catch {
     res.status(500).json({ message: "Failed to record view" });
