@@ -48,6 +48,8 @@ export interface MusicSheet {
 export interface MusicSheetListItem extends MusicSheet {
   views30: number;
   viewsTotal: number;
+  /** Views per calendar day for the last 30 days, oldest first */
+  viewsDaily: number[];
 }
 
 export interface MusicContents {

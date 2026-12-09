@@ -14,6 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import Link from "next/link";
+import { Sparkline } from "@/components/sparkline";
 
 export default function Home() {
   const { user, loading: authLoading } = useAuth();
@@ -80,11 +81,20 @@ export default function Home() {
           <TableBody>
             {sheets.map((sheet) => (
               <TableRow key={sheet.id}>
-                <TableCell className="font-medium">{sheet.title}</TableCell>
+                <TableCell className="font-medium whitespace-normal">{sheet.title}</TableCell>
                 <TableCell>
                   {new Date(sheet.updatedAt).toLocaleDateString()}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{sheet.views30}</TableCell>
+                <TableCell className="text-right">
+                  <div className="flex items-center justify-end gap-3">
+                    <Sparkline
+                      values={sheet.viewsDaily}
+                      className="text-primary shrink-0"
+                      title={`Daily views, last 30 days (max ${Math.max(...sheet.viewsDaily)}/day)`}
+                    />
+                    <span className="tabular-nums w-8">{sheet.views30}</span>
+                  </div>
+                </TableCell>
                 <TableCell className="text-right tabular-nums">{sheet.viewsTotal}</TableCell>
                 <TableCell className="text-right space-x-2">
                   <Link href={`/music/view/${sheet.uuid}`}>
