@@ -45,6 +45,11 @@ export interface MusicSheet {
   updatedAt: string;
 }
 
+export interface MusicSheetListItem extends MusicSheet {
+  views30: number;
+  viewsTotal: number;
+}
+
 export interface MusicContents {
   allVoices: string;
   voices: never[];

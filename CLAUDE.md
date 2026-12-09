@@ -50,6 +50,8 @@ Frontend uses a fetch wrapper (`src/lib/api.ts`) that always sends `credentials:
 Associations defined in `packages/backend/src/models/index.ts`. On startup the backend first runs pending migrations from `packages/backend/migrations/` (own runner in `src/lib/migrate.ts`, tracked in `SequelizeMeta`, sequelize-cli compatible), then `sequelize.sync()` creates any missing tables. `sync()` never alters existing tables, so schema changes to existing tables need a migration (make it idempotent and skip when the table doesn't exist yet - fresh DBs get it from `sync()`).
 
 - **Music** sheets are addressed in URLs by `uuid` (random 16-char alphanumeric), not `id`. Legacy numeric IDs ≤ 32 still resolve on `GET /music/:key` and the frontend redirects to the uuid URL; higher IDs return 404.
+- **MusicView** — one row per music view-page display (`POST /music/:uuid/view` from the view page); `source` is `app` or `caddy` (imported from proxy logs). The list endpoint returns `views30` / `viewsTotal` per sheet.
+- Client IPs come from `getClientIp()` (`src/lib/client-ip.ts`): `Cf-Connecting-Ip`, falling back to the socket address. Don't use `X-Forwarded-For`/`req.ip` — behind Cloudflare → Caddy they only hold Cloudflare/Docker addresses.
 
 ### Frontend patterns
 

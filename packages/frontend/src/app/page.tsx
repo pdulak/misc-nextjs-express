@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "@/context/auth-context";
 import { api } from "@/lib/api";
-import type { MusicSheet } from "@/lib/types";
+import type { MusicSheetListItem } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -17,7 +17,7 @@ import Link from "next/link";
 
 export default function Home() {
   const { user, loading: authLoading } = useAuth();
-  const [sheets, setSheets] = useState<MusicSheet[]>([]);
+  const [sheets, setSheets] = useState<MusicSheetListItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -72,6 +72,8 @@ export default function Home() {
             <TableRow>
               <TableHead>Title</TableHead>
               <TableHead>Last Updated</TableHead>
+              <TableHead className="text-right">Views 30d</TableHead>
+              <TableHead className="text-right">Views total</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
@@ -82,6 +84,8 @@ export default function Home() {
                 <TableCell>
                   {new Date(sheet.updatedAt).toLocaleDateString()}
                 </TableCell>
+                <TableCell className="text-right tabular-nums">{sheet.views30}</TableCell>
+                <TableCell className="text-right tabular-nums">{sheet.viewsTotal}</TableCell>
                 <TableCell className="text-right space-x-2">
                   <Link href={`/music/view/${sheet.uuid}`}>
                     <Button variant="outline" size="sm">

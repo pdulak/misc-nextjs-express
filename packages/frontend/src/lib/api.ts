@@ -20,6 +20,7 @@ async function request(method: string, path: string, body?: unknown) {
     throw new ApiError(data.message || `Request failed: ${res.status}`, res.status);
   }
 
+  if (res.status === 204) return null;
   return res.json();
 }
 

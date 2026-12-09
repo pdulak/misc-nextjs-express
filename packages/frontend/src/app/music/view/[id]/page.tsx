@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter, useParams, notFound } from "next/navigation";
 import { useAuth } from "@/context/auth-context";
 import { useMusicSheet } from "@/hooks/use-music-sheet";
+import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { MusicPlayer } from "@/components/music/music-player";
 import Link from "next/link";
@@ -21,6 +22,14 @@ export default function ViewMusicPage() {
   useEffect(() => {
     if (needsRedirect) router.replace(`/music/view/${sheet.uuid}`);
   }, [needsRedirect, sheet, router]);
+
+  // Record one view per displayed sheet (ref guards against StrictMode double effects)
+  const trackedUuid = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sheet || needsRedirect || trackedUuid.current === sheet.uuid) return;
+    trackedUuid.current = sheet.uuid;
+    api.post(`/music/${sheet.uuid}/view`).catch(() => {});
+  }, [sheet, needsRedirect]);
 
   if (sheetNotFound) notFound();
 

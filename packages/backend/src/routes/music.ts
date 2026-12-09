@@ -1,7 +1,11 @@
 import { Router } from "express";
-import { Music } from "../models";
+import { Op, fn, col } from "sequelize";
+import { Music, MusicView } from "../models";
 import { isAuthenticated } from "../middleware/auth";
 import { PUBLIC_ID_PATTERN } from "../lib/public-id";
+import { getClientIp } from "../lib/client-ip";
+
+const RECENT_VIEWS_DAYS = 30;
 
 // Sheets up to this ID were shared by numeric URL before public IDs existed;
 // they stay reachable by ID (frontend redirects to the uuid URL). Newer ones are uuid-only.
@@ -22,13 +26,32 @@ function findByUuidOrLegacyId(key: string) {
 
 const router: Router = Router();
 
+async function countViewsByMusic(since?: Date): Promise<Map<number, number>> {
+  const rows = (await MusicView.findAll({
+    attributes: ["musicId", [fn("COUNT", col("id")), "count"]],
+    where: since ? { createdAt: { [Op.gte]: since } } : undefined,
+    group: ["musicId"],
+    raw: true,
+  })) as unknown as { musicId: number; count: number }[];
+  return new Map(rows.map((row) => [row.musicId, Number(row.count)]));
+}
+
 // List is for logged-in users only; a single sheet stays public (shared by link)
 router.get("/", isAuthenticated, async (req, res) => {
   try {
-    const records = await Music.findAll({
-      order: [["title", "ASC"]],
-    });
-    res.json(records);
+    const recentSince = new Date(Date.now() - RECENT_VIEWS_DAYS * 24 * 60 * 60 * 1000);
+    const [records, totalCounts, recentCounts] = await Promise.all([
+      Music.findAll({ order: [["title", "ASC"]] }),
+      countViewsByMusic(),
+      countViewsByMusic(recentSince),
+    ]);
+    res.json(
+      records.map((record) => ({
+        ...record.toJSON(),
+        viewsTotal: totalCounts.get(record.id) ?? 0,
+        views30: recentCounts.get(record.id) ?? 0,
+      }))
+    );
   } catch {
     res.status(500).json({ message: "Failed to fetch music sheets" });
   }
@@ -43,6 +66,20 @@ router.get("/:key", async (req, res) => {
     res.json(record);
   } catch {
     res.status(500).json({ message: "Failed to fetch music sheet" });
+  }
+});
+
+// Public - called by the view page once the sheet is displayed
+router.post("/:uuid/view", async (req, res) => {
+  try {
+    const record = await findByUuid(req.params.uuid);
+    if (!record) {
+      return res.status(404).json({ message: "Music sheet not found" });
+    }
+    await MusicView.create({ musicId: record.id, ipAddress: getClientIp(req) });
+    res.status(204).end();
+  } catch {
+    res.status(500).json({ message: "Failed to record view" });
   }
 });
 
