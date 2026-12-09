@@ -31,6 +31,10 @@ export default function ViewMusicPage() {
     api.post(`/music/${sheet.uuid}/view`).catch(() => {});
   }, [sheet, needsRedirect]);
 
+  useEffect(() => {
+    if (sheet) document.title = `${sheet.title} | Misc Dulare`;
+  }, [sheet]);
+
   if (sheetNotFound) notFound();
 
   if (loading || needsRedirect) {
