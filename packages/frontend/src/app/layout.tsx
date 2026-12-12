@@ -43,7 +43,7 @@ export default function RootLayout({
       >
         <AuthProvider>
           <Navbar />
-          <main className="mx-auto max-w-5xl px-4 py-8">{children}</main>
+          <main className="mx-auto max-w-5xl px-1 py-2 sm:px-4 sm:py-8">{children}</main>
           <Toaster />
         </AuthProvider>
       </body>

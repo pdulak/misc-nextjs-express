@@ -54,21 +54,19 @@ export default function ViewMusicPage() {
   }
 
   return (
-    <div className="p-8 space-y-6">
-      <div className="flex justify-between items-center">
-        {user && (
-          <>
-            <Button variant="outline" onClick={() => router.push("/")}>
-              Back to List
-            </Button>
-            {sheet.canEdit && (
-              <Link href={`/music/edit/${sheet.uuid}`}>
-                <Button>Edit</Button>
-              </Link>
-            )}
-          </>
-        )}
-      </div>
+    <div className="sm:p-8 space-y-2 sm:space-y-6">
+      {user && (
+        <div className="flex justify-between items-center">
+          <Button variant="outline" onClick={() => router.push("/")}>
+            Back to List
+          </Button>
+          {sheet.canEdit && (
+            <Link href={`/music/edit/${sheet.uuid}`}>
+              <Button>Edit</Button>
+            </Link>
+          )}
+        </div>
+      )}
 
       <MusicPlayer contents={contents} title={sheet.title} />
     </div>

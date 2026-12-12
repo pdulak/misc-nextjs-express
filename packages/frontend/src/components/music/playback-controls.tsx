@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { Music, RotateCcw } from "lucide-react";
 import { INSTRUMENTS, maxBpm, minBpm, type Voice } from "@/lib/music-playback";
 
 interface VoiceControlsProps {
@@ -8,19 +9,33 @@ interface VoiceControlsProps {
   instrument: number | null;
   onInstrumentChange: (value: string) => void;
   onVoiceToggle: (index: number) => void;
+  // Plays the starting note of each voice
+  onGivePitches: () => void;
 }
 
-// Instrument for all voices plus per-voice mute checkboxes
-export function VoiceControls({ voices, instrument, onInstrumentChange, onVoiceToggle }: VoiceControlsProps) {
+// Two blocks for a wrapping flex row: [starting notes + instrument] and the
+// per-voice mute checkboxes, so the voices move to a new line together
+export function VoiceControls({ voices, instrument, onInstrumentChange, onVoiceToggle, onGivePitches }: VoiceControlsProps) {
   if (voices.length === 0) return null;
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <label className="flex items-center gap-2 text-sm">
-        <span>Instrument</span>
+    <>
+      <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-8 w-8"
+          onClick={onGivePitches}
+          aria-label="Play the starting note of each voice"
+          title="Starting notes"
+        >
+          <Music className="h-4 w-4" />
+        </Button>
         <select
           value={instrument ?? ""}
           onChange={(e) => onInstrumentChange(e.target.value)}
           className="h-8 rounded-md border border-input bg-background px-2 text-sm cursor-pointer"
+          aria-label="Instrument"
         >
           <option value="">As in score</option>
           {INSTRUMENTS.map((i) => (
@@ -29,20 +44,24 @@ export function VoiceControls({ voices, instrument, onInstrumentChange, onVoiceT
             </option>
           ))}
         </select>
-      </label>
+      </div>
       {/* Muting the only voice would just be silence */}
-      {voices.length > 1 && voices.map((voice, idx) => (
-        <label key={idx} className="flex items-center gap-2 text-sm cursor-pointer">
-          <input
-            type="checkbox"
-            checked={voice.enabled}
-            onChange={() => onVoiceToggle(idx)}
-            className="w-4 h-4 cursor-pointer"
-          />
-          <span>{voice.name}</span>
-        </label>
-      ))}
-    </div>
+      {voices.length > 1 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {voices.map((voice, idx) => (
+            <label key={idx} className="flex items-center gap-2 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={voice.enabled}
+                onChange={() => onVoiceToggle(idx)}
+                className="w-4 h-4 cursor-pointer"
+              />
+              <span>{voice.name}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -61,7 +80,6 @@ export function TempoControls({ baseBpm, bpm, step, onChange, className = "", sl
   const buttonStep = step * Math.max(1, Math.round(2 / step));
   return (
     <div className={`flex items-center gap-2 text-sm ${className}`}>
-      <span>Tempo</span>
       <Button
         type="button"
         variant="outline"
@@ -96,13 +114,14 @@ export function TempoControls({ baseBpm, bpm, step, onChange, className = "", sl
       <Button
         type="button"
         variant="ghost"
-        size="sm"
-        className="h-8"
+        size="icon"
+        className="h-8 w-8"
         disabled={bpm === baseBpm}
         onClick={() => onChange(baseBpm)}
-        title={`Score tempo: ${baseBpm} BPM`}
+        aria-label="Reset tempo"
+        title={`Reset to score tempo (${baseBpm} BPM)`}
       >
-        Reset
+        <RotateCcw className="h-4 w-4" />
       </Button>
     </div>
   );

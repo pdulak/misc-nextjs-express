@@ -46,6 +46,8 @@ const DRAG_THRESHOLD_PX = 6;
 const LOOP_EARLY_MS = 50;
 // Seeks land this much before the target note (see seekToScoreMs)
 const SEEK_LEAD_SEC = 0.005;
+// "Give the pitches": pause between the starting notes of consecutive voices
+const PITCH_GAP_MS = 150;
 
 const boxStyle = (box: Box) => ({
   left: `${box.left}%`,
@@ -236,6 +238,8 @@ export function MusicPlayer({ contents, title, disableSticky = false }: MusicPla
   const [regionPlaying, setRegionPlaying] = useState(false);
   // True while the mouse drags a selection, so the note click handler stays quiet
   const draggingRef = useRef(false);
+  // Pending notes of "give the pitches", cancelled by a new press or unmount
+  const pitchTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   const abcText = contents.allVoices || "";
   const enqueue = (task: () => Promise<void>) => {
@@ -289,8 +293,11 @@ export function MusicPlayer({ contents, title, disableSticky = false }: MusicPla
     enqueue(async () => {
       let visObj: any;
       try {
+        // Phones: almost no padding around the score (abcjs defaults: 15 left, 50 right)
+        const narrow = window.matchMedia("(max-width: 639px)").matches;
         visObj = ABCJS.renderAbc("music-viewer", abcString, {
           responsive: "resize",
+          ...(narrow && { paddingleft: 2, paddingright: 2, paddingtop: 4 }),
           add_classes: true,
           clickListener: handleNoteClick,
         })[0];
@@ -345,6 +352,7 @@ export function MusicPlayer({ contents, title, disableSticky = false }: MusicPla
   useEffect(() => {
     return () => {
       if (tempoTimerRef.current) clearTimeout(tempoTimerRef.current);
+      pitchTimersRef.current.forEach(clearTimeout);
       try {
         synthControlRef.current?.destroy();
       } catch {
@@ -597,31 +605,80 @@ export function MusicPlayer({ contents, title, disableSticky = false }: MusicPla
     setCurrentAbcString(applyInstrument(abcText, voicesRef.current, program));
   };
 
+  // "Give the pitches": the first note of each enabled voice, one voice after another,
+  // as an eighth at the current tempo and instrument. Voices that start with a rest are skipped.
+  const handleGivePitches = () => {
+    const ctrl = synthControlRef.current;
+    if (!ctrl?.visualObj || !ABCJS) return;
+    pitchTimersRef.current.forEach(clearTimeout);
+    pitchTimersRef.current = [];
+
+    const tune = ctrl.visualObj;
+    const tracks: any[][] = (ctrl.midiBuffer?.flattened ?? tune.setUpAudio()).tracks ?? [];
+    const notesOf = (track: any[] | undefined) => (track ?? []).filter((e) => e.cmd === "note");
+    const tuneStart = Math.min(...tracks.flatMap((t) => notesOf(t).map((n) => n.start)));
+
+    const chords: any[][] = [];
+    for (const voice of voicesRef.current) {
+      if (!voice.enabled) continue;
+      const notes = notesOf(tracks[voice.trackIndex]);
+      if (notes.length === 0) continue;
+      const first = Math.min(...notes.map((n) => n.start));
+      if (first > tuneStart + 1e-6) continue; // starts with a rest
+      chords.push(notes.filter((n) => Math.abs(n.start - first) < 1e-6));
+    }
+    if (chords.length === 0) return;
+
+    // playEvent times durations in whole notes against the value given as "per measure"
+    const meter = tune.getMeterFraction();
+    const meterSize = meter.den ? meter.num / meter.den : 1;
+    const msPerWholeNote = (tune.millisecondsPerMeasure() / meterSize) * (100 / ctrl.warp);
+    const eighthMs = msPerWholeNote / 8;
+
+    chords.forEach((chord, i) => {
+      const pitches = chord.map((n) => ({
+        pitch: n.pitch,
+        cents: n.cents,
+        instrument: n.instrument,
+        duration: 1 / 8,
+        volume: n.volume || 80, // muted in the player means volume 0
+      }));
+      const timer = setTimeout(() => {
+        ABCJS.synth
+          .playEvent(pitches, undefined, msPerWholeNote)
+          .catch((error: unknown) => console.error("Error playing pitches:", error));
+      }, i * (eighthMs + PITCH_GAP_MS));
+      pitchTimersRef.current.push(timer);
+    });
+  };
+
   if (!isLoaded) {
     return <div className="p-4 text-muted-foreground">Loading music notation library...</div>;
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2 sm:space-y-4">
       {title !== undefined && (
-        <div className="border-b pb-4">
+        <div className="hidden sm:block border-b pb-4">
           <h1 className="text-3xl font-bold">{title}</h1>
         </div>
       )}
 
-      <div className={`${disableSticky ? "" : "sticky top-0 z-10"} bg-background space-y-3 border-b pb-4 pt-2`}>
+      <div className={`${disableSticky ? "" : "sticky top-0 z-10"} bg-background space-y-2 sm:space-y-3 border-b pb-2 sm:pb-4 pt-1 sm:pt-2`}>
         <div id="audio-controls" ref={audioRef} />
 
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-2 border-t">
-        <VoiceControls
-          voices={voices}
-          instrument={instrument}
-          onInstrumentChange={handleInstrumentChange}
-          onVoiceToggle={handleVoiceToggle}
-        />
-        {baseBpm !== null && bpm !== null && (
-          <TempoControls baseBpm={baseBpm} bpm={bpm} step={tempoStep} onChange={handleTempoChange} className="ml-auto" sliderClassName="w-40 sm:w-56" />
-        )}
+        {/* Each group (instrument, voices, tempo) wraps to a new line as a whole */}
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 border-t">
+          <VoiceControls
+            voices={voices}
+            instrument={instrument}
+            onInstrumentChange={handleInstrumentChange}
+            onVoiceToggle={handleVoiceToggle}
+            onGivePitches={handleGivePitches}
+          />
+          {baseBpm !== null && bpm !== null && (
+            <TempoControls baseBpm={baseBpm} bpm={bpm} step={tempoStep} onChange={handleTempoChange} className="ml-auto" sliderClassName="w-32 sm:w-56" />
+          )}
         </div>
       </div>
 
