@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useAuth } from "@/context/auth-context";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,13 +15,17 @@ import { AREAS, canAccess } from "@/lib/permissions";
 
 export function Navbar() {
   const { user, loading, logout } = useAuth();
+  const pathname = usePathname();
+  // Sheet music on a phone: visitors get the whole screen for the score.
+  // Also hidden while auth loads, so the menu doesn't flash and then vanish.
+  const hideOnMobile = !user && pathname.startsWith("/music/view/");
 
   const handleLogout = async () => {
     await logout();
   };
 
   return (
-    <nav className="border-b bg-background">
+    <nav className={`border-b bg-background ${hideOnMobile ? "hidden sm:block" : ""}`}>
       <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
         <div className="flex items-center gap-4">
           <Link href="/" className="font-semibold">
