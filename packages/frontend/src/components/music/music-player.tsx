@@ -607,7 +607,7 @@ export function MusicPlayer({ contents, title, disableSticky = false }: MusicPla
   };
 
   // "Give the pitches": the first note of each enabled voice, one voice after another,
-  // as an eighth at the current tempo and instrument. Voices that start with a rest are skipped.
+  // as a quarter note at the current tempo and instrument. Voices that start with a rest are skipped.
   // Voices in bass or treble-8 clef sound an octave below the treble voices; they get
   // their note an octave up, in the same range as the others.
   const handleGivePitches = () => {
@@ -651,21 +651,21 @@ export function MusicPlayer({ contents, title, disableSticky = false }: MusicPla
     const meter = tune.getMeterFraction();
     const meterSize = meter.den ? meter.num / meter.den : 1;
     const msPerWholeNote = (tune.millisecondsPerMeasure() / meterSize) * (100 / ctrl.warp);
-    const eighthMs = msPerWholeNote / 8;
+    const quarterMs = msPerWholeNote / 4;
 
     chords.forEach((chord, i) => {
       const pitches = chord.notes.map((n) => ({
         pitch: n.pitch + chord.shift,
         cents: n.cents,
         instrument: n.instrument,
-        duration: 1 / 8,
+        duration: 1 / 4,
         volume: n.volume || 80, // muted in the player means volume 0
       }));
       const timer = setTimeout(() => {
         ABCJS.synth
           .playEvent(pitches, undefined, msPerWholeNote)
           .catch((error: unknown) => console.error("Error playing pitches:", error));
-      }, i * (eighthMs + PITCH_GAP_MS));
+      }, i * (quarterMs + PITCH_GAP_MS));
       pitchTimersRef.current.push(timer);
     });
   };
