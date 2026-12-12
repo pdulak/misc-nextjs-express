@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useABCJS } from "@/hooks/use-abcjs";
 import type { MusicContents } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import {
   audioParams,
   clampBpm,
   loadInstrument,
+  normalizeOctaveClefs,
   parseVoiceDefinitions,
   reloadPreservingPosition,
   saveInstrument,
@@ -241,7 +242,7 @@ export function MusicPlayer({ contents, title, disableSticky = false }: MusicPla
   // Pending notes of "give the pitches", cancelled by a new press or unmount
   const pitchTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  const abcText = contents.allVoices || "";
+  const abcText = useMemo(() => normalizeOctaveClefs(contents.allVoices || ""), [contents.allVoices]);
   const enqueue = (task: () => Promise<void>) => {
     queueRef.current = queueRef.current
       .then(task)
@@ -607,6 +608,8 @@ export function MusicPlayer({ contents, title, disableSticky = false }: MusicPla
 
   // "Give the pitches": the first note of each enabled voice, one voice after another,
   // as an eighth at the current tempo and instrument. Voices that start with a rest are skipped.
+  // Voices in bass or treble-8 clef sound an octave below the treble voices; they get
+  // their note an octave up, in the same range as the others.
   const handleGivePitches = () => {
     const ctrl = synthControlRef.current;
     if (!ctrl?.visualObj || !ABCJS) return;
@@ -618,14 +621,29 @@ export function MusicPlayer({ contents, title, disableSticky = false }: MusicPla
     const notesOf = (track: any[] | undefined) => (track ?? []).filter((e) => e.cmd === "note");
     const tuneStart = Math.min(...tracks.flatMap((t) => notesOf(t).map((n) => n.start)));
 
-    const chords: any[][] = [];
+    // Clef of each track, numbered like abcjs does: staff by staff, voice by voice (no TAB staves)
+    const clefs: string[] = [];
+    const firstLine = (tune.lines ?? []).find((l: any) => l.staff);
+    for (const staff of firstLine?.staff ?? []) {
+      if (staff.clef?.type === "TAB") continue;
+      for (let v = 0; v < (staff.voices?.length ?? 0); v++) clefs.push(staff.clef?.type ?? "");
+    }
+    const octaveUp = (trackIndex: number) => {
+      const clef = clefs[trackIndex] ?? "";
+      return clef.startsWith("bass") || clef.includes("-8");
+    };
+
+    const chords: { notes: any[]; shift: number }[] = [];
     for (const voice of voicesRef.current) {
       if (!voice.enabled) continue;
       const notes = notesOf(tracks[voice.trackIndex]);
       if (notes.length === 0) continue;
       const first = Math.min(...notes.map((n) => n.start));
       if (first > tuneStart + 1e-6) continue; // starts with a rest
-      chords.push(notes.filter((n) => Math.abs(n.start - first) < 1e-6));
+      chords.push({
+        notes: notes.filter((n) => Math.abs(n.start - first) < 1e-6),
+        shift: octaveUp(voice.trackIndex) ? 12 : 0,
+      });
     }
     if (chords.length === 0) return;
 
@@ -636,8 +654,8 @@ export function MusicPlayer({ contents, title, disableSticky = false }: MusicPla
     const eighthMs = msPerWholeNote / 8;
 
     chords.forEach((chord, i) => {
-      const pitches = chord.map((n) => ({
-        pitch: n.pitch,
+      const pitches = chord.notes.map((n) => ({
+        pitch: n.pitch + chord.shift,
         cents: n.cents,
         instrument: n.instrument,
         duration: 1 / 8,

@@ -110,6 +110,20 @@ export function parseVoiceDefinitions(abcString: string): Voice[] {
   return voiceList;
 }
 
+// abcjs reads an octave clef in a V: line only as "clef=treble-8"; a bare "treble-8"
+// silently becomes a plain treble clef (no 8 drawn, played an octave too high).
+// Turn bare octave clefs in V: lines into the clef= form. Keeps the line count.
+export function normalizeOctaveClefs(abcString: string): string {
+  return abcString
+    .split("\n")
+    .map((line) =>
+      /^\s*V:/.test(line)
+        ? line.replace(/(^|\s)((?:treble|bass|alto|tenor)[+-]8)(?=\s|$)/g, "$1clef=$2")
+        : line
+    )
+    .join("\n");
+}
+
 // ABC string with the chosen instrument (muting is done with abcjs voicesOff, not here).
 // Voices without a %%MIDI program line get one inserted when an instrument is chosen.
 export function applyInstrument(abcString: string, voiceList: Voice[], instrumentProgram: number | null): string {
